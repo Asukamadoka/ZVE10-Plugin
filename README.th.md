@@ -53,7 +53,7 @@
 - **คู่มือและกฎความปลอดภัยหลัก**: [`AGENTS.md`](AGENTS.md)
 - **Skill สำหรับติดตั้งและแก้ปัญหา**: [`.agents/skills/zve10-plugin-install/SKILL.md`](.agents/skills/zve10-plugin-install/SKILL.md)
 
-AI Agent จะดาวน์โหลดไบนารีรุ่น **Full (`full`)** หรือ **Lite (`lite`)** ภาษาไทย (`libzve10plugin-full-th.so` / `libzve10plugin-lite-th.so` รองรับครบ 5 ภาษา `zh / en / vi / ja / th` หรือปรับเลือกโมดูลออนไลน์ผ่าน **Actions -> Custom Plugin Build**) จาก **[GitHub Releases](https://github.com/nolan2628/ZVE10-Plugin/releases)** พร้อมตรวจ SHA256/ABI ตรวจสุขภาพกล้อง ส่งไฟล์ เปิดใช้งาน และเช็กล็อกทีละขั้นตอนอย่างปลอดภัย
+AI Agent จะดาวน์โหลดไบนารีรุ่น **Full (`full`)** หรือ **Lite (`lite`)** ภาษาไทย (`libzve10plugin-full-th.so` / `libzve10plugin-lite-th.so` รองรับครบ 5 ภาษา `zh / en / vi / ja / th` หากต้องการ**เลือกเปิด-ปิดฟีเจอร์เอง** ให้ **Fork รีโพนี้** แล้วสั่งบิลด์บนคลาวด์ผ่าน **Actions -> Custom Plugin Build** ในรีโพของคุณ **ห้ามผู้ใช้ทั่วไปคอมไพล์ในเครื่อง การคอมไพล์ในเครื่องสงวนไว้สำหรับนักพัฒนาเท่านั้น**) จาก **[GitHub Releases](https://github.com/nolan2628/ZVE10-Plugin/releases)** พร้อมตรวจ SHA256/ABI ตรวจสุขภาพกล้อง ส่งไฟล์ เปิดใช้งาน และเช็กล็อกทีละขั้นตอนอย่างปลอดภัย
 
 ### วิธีที่ 2: ติดตั้งผ่าน USB ด้วยตนเองหรือคอมไพล์จากซอร์สโค้ด
 - **ข้อควรรู้สำหรับ Windows ครั้งแรก**: ดาวน์โหลด [`zadig-2.9.exe`](https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe) และติดตั้งไดรเวอร์ **`libusbK`** ให้ทั้งโหมด Mass Storage (`054C:0D95`) และโหมดบริการ Sony (`054C:0336`) หากหน้าจอกล้องขึ้นข้อความ **"Check the connected device"** ระหว่างเชื่อมต่อถือเป็นเรื่องปกติ **ห้ามถอดสาย USB ออกเด็ดขาด**

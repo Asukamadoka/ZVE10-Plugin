@@ -53,7 +53,7 @@
 - **全体ルールとルーティング**：[`AGENTS.md`](AGENTS.md)
 - **インストール＆トラブルシュート Skill**：[`.agents/skills/zve10-plugin-install/SKILL.md`](.agents/skills/zve10-plugin-install/SKILL.md)
 
-Agent が **[GitHub Releases](https://github.com/nolan2628/ZVE10-Plugin/releases)** から **フル版（`full`）** または **ライト版（`lite`）** の日本語ビルド（`libzve10plugin-full-ja.so` / `libzve10plugin-lite-ja.so`、5言語 `zh / en / vi / ja / th` 対応。**Actions -> Custom Plugin Build** からのオンライン個別ビルドも可）を自動取得し、SHA256・ABI検証、機体チェック、転送、有効化、ログ確認まで順に安全実行します。
+Agent が **[GitHub Releases](https://github.com/nolan2628/ZVE10-Plugin/releases)** から **フル版（`full`）** または **ライト版（`lite`）** の日本語ビルド（`libzve10plugin-full-ja.so` / `libzve10plugin-lite-ja.so`、5言語 `zh / en / vi / ja / th` 対応。**機能を選んでカスタマイズする場合は本リポジトリを Fork し、ご自身の Actions -> Custom Plugin Build でクラウドビルド**してください。**一般ユーザーのローカルビルドは厳禁・開発者限定**）を自動取得し、SHA256・ABI検証、機体チェック、転送、有効化、ログ確認まで順に安全実行します。
 
 ### 方法 2：手動 USB インストール＆ソースからビルド
 - **Windows 初回接続の注意**：[`zadig-2.9.exe`](https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe) を入手し、マスストレージ（`054C:0D95`）と Sony サービスモード（`054C:0336`）の両方に **`libusbK`** ドライバをインストールしてください。通信中にカメラ画面へ **「接続された機器を確認してください」** と表示されても正常動作のため、**絶対にケーブルを抜かないでください**。
