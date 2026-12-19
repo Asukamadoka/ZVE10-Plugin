@@ -117,17 +117,19 @@ static uint8_t lut_slot_category(const zvp_lut_ctx_t *lut, uint32_t slot)
     if (strncmp(id, "fuji-", 5) == 0) {
         return ZVP_LUT_CAT_FUJI;
     }
-    if (strncmp(id, "hassel", 6) == 0 || strncmp(id, "hn-", 3) == 0) {
-        return ZVP_LUT_CAT_HASSEL;
-    }
     if (strncmp(id, "ricoh-", 6) == 0) {
         return ZVP_LUT_CAT_RICOH;
     }
     if (strncmp(id, "g9m2-", 5) == 0 || strncmp(id, "lumix-", 6) == 0 || strncmp(id, "pana-", 5) == 0) {
         return ZVP_LUT_CAT_LUMIX;
     }
-    if (strncmp(id, "arri-", 5) == 0 || strncmp(id, "slog3-", 6) == 0) {
-        return ZVP_LUT_CAT_ARRI;
+    if (strncmp(id, "hassel", 6) == 0 || strncmp(id, "hn-", 3) == 0 || strncmp(id, "leica-", 6) == 0) {
+        return ZVP_LUT_CAT_HASSEL_LEICA;
+    }
+    if (strncmp(id, "arri-", 5) == 0 || strncmp(id, "slog3-", 6) == 0 ||
+        strncmp(id, "red-", 4) == 0 || strncmp(id, "cineon-", 7) == 0 ||
+        strncmp(id, "kodak-", 6) == 0) {
+        return ZVP_LUT_CAT_CINEMA;
     }
     if (strncmp(id, "zve10m2-", 8) == 0 || strncmp(id, "zv1m2-", 6) == 0 || strncmp(id, "sony-", 5) == 0) {
         return ZVP_LUT_CAT_SONY;
@@ -916,11 +918,11 @@ void zvp_ui_overlay_lut_drawer_build(zvp_ui_t *ui, lv_obj_t *scr)
     static const char *const k_brand_names[ZVP_DRW_BRAND_COUNT] = {
         ZVP_TR("索尼", "Sony", "Sony", "Sony", "Sony"),
         ZVP_TR("富士", "Fuji", "Fuji", "Fuji", "Fuji"),
-        ZVP_TR("哈苏", "Hassel", "Hassel", "Hassel", "Hassel"),
         ZVP_TR("理光", "Ricoh", "Ricoh", "Ricoh", "Ricoh"),
         ZVP_TR("松下", "Lumix", "Lumix", "Lumix", "Lumix"),
-        ZVP_TR("阿莱", "ARRI", "ARRI", "ARRI", "ARRI"),
-        ZVP_TR("宾徕", "Px/M8", "Px/M8", "Px/M8", "Px/M8"),
+        ZVP_TR("哈徕", "Hs/Lc", "Hs/Lc", "Hs/Lc", "Hs/Lc"),
+        ZVP_TR("电影", "Cine", "Phim", "シネ", "หนัง"),
+        ZVP_TR("其他", "Other", "Khác", "他", "อื่น"),
     };
     for (int i = 0; i < ZVP_DRW_BRAND_COUNT; i++) {
         lv_obj_t *b = make_top_brand_btn(s_drw.top_bar, k_brand_names[i], &zvp_font_zh20,
@@ -1261,11 +1263,11 @@ void zvp_ui_overlay_lut_drawer_refresh(zvp_ui_t *ui, zvp_runtime_t *rt)
         static const char *const k_brand_arrows[ZVP_DRW_BRAND_COUNT] = {
             ZVP_TR("索尼 >", "Sony >", "Sony >", "Sony >", "Sony >"),
             ZVP_TR("富士 >", "Fuji >", "Fuji >", "Fuji >", "Fuji >"),
-            ZVP_TR("哈苏 >", "Hassel >", "Hassel >", "Hassel >", "Hassel >"),
             ZVP_TR("理光 >", "Ricoh >", "Ricoh >", "Ricoh >", "Ricoh >"),
             ZVP_TR("松下 >", "Lumix >", "Lumix >", "Lumix >", "Lumix >"),
-            ZVP_TR("阿莱 >", "ARRI >", "ARRI >", "ARRI >", "ARRI >"),
-            ZVP_TR("宾徕 >", "Px/M8 >", "Px/M8 >", "Px/M8 >", "Px/M8 >"),
+            ZVP_TR("哈徕 >", "Hs/Lc >", "Hs/Lc >", "Hs/Lc >", "Hs/Lc >"),
+            ZVP_TR("电影 >", "Cine >", "Phim >", "シネ >", "หนัง >"),
+            ZVP_TR("其他 >", "Other >", "Khác >", "他 >", "อื่น >"),
         };
         uint8_t b_idx = (s_drw.cat >= 1u && s_drw.cat <= ZVP_DRW_BRAND_COUNT)
                             ? (uint8_t)(s_drw.cat - 1u)

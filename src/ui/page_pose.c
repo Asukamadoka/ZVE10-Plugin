@@ -392,7 +392,9 @@ bool zvp_ui_pose_overlay_should_show(const zvp_ui_t *ui, const zvp_runtime_t *rt
     }
     /* 仅在主拍摄界面显示；打开插件菜单、滤镜抽屉、原厂菜单、回放或录像时自动隐藏 */
     if (rt->input.menu_visible || rt->input.lut_drawer_open || rt->input.playback_active ||
+#if ZVP_FEAT_ASPECT
         rt->aspect.hw.camera_in_playback || rt->aspect.hw.camera_in_menu ||
+#endif
         rt->pose.movie_recording_cached) {
         return false;
     }

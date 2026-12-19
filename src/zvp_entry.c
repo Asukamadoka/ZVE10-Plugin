@@ -87,6 +87,7 @@ bool zvp_runtime_should_handle_native_touch(void)
     return g_rt.plugin_active && !zvp_runtime_is_power_quiescing() && !should_bypass_all() &&
            g_rt.native_menu_touch_enabled &&
            !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+           !g_rt.input.mode_dial_visible && !g_rt.input.mode_dial_applying &&
            !g_rt.input.mini_touch_active &&
            !g_rt.input.edge_watch_active && !g_rt.input.edge_swipe_consumed_until_up;
 }
@@ -1247,15 +1248,23 @@ int zvp_runtime_full_reset_cb(void *user_data)
         return -1;
     }
 
+    int first_err = 0;
     zvp_ui_reset_state(&rt->ui);
+    /* 温度浮窗属于系统页设置，不在任何模块 reset_factory 内，这里统一归零 */
+    rt->temp_display_enabled = false;
 #if ZVP_FEAT_HIRES
-    (void)zvp_bridge_restore_movie_rec_snapshot();
-    rt->movie_sync_rc = 0;
+    {
+        int movie_rc = zvp_bridge_restore_movie_rec_snapshot();
+        rt->movie_sync_rc = movie_rc;
+        if (movie_rc < 0) {
+            zvp_logf("全量安全复位: 录像 Backup 还原未完成 rc=%d（录制中请停录后重试）", movie_rc);
+            first_err = movie_rc;
+        }
+    }
 #endif
 
     size_t mod_cnt = 0u;
     const zvp_module_t *const *mods = zvp_modules_get(&mod_cnt);
-    int first_err = 0;
     for (size_t i = 0u; i < mod_cnt; ++i) {
         if (mods[i]->reset_factory) {
             int rc = mods[i]->reset_factory(rt);
@@ -1268,7 +1277,8 @@ int zvp_runtime_full_reset_cb(void *user_data)
         }
     }
 
-    zvp_runtime_reset_prefs();
+    /* prefs 与缓存文件删除由 zvp_recovery 的 post_success_cb 在全部成功后执行：
+     * 部分失败时保留 prefs，避免丢失其中的原厂 Wi-Fi / 缩放 Backup 备份字段 */
     zvp_ui_sync_overlay(&rt->ui);
     if (first_err != 0) {
         return -1;
@@ -3174,7 +3184,7 @@ static bool is_power_event_id(unsigned long ev_id)
 static bool is_touch_event_id(unsigned long ev_id)
 {
     uint32_t c = (uint32_t)ev_id;
-    return (c == 0x11013001u || c == 0x11013008u ||
+    return ((c & 0xFFFFFFF0u) == 0x11013000u ||
             c == 0x17005004u || c == 0x17005005u);
 }
 
@@ -3698,7 +3708,11 @@ static int dispatch_tp_cb_common(fn_cb_tp_t *real_cache, const char *sym, int de
     }
     long tid = zvp_gettid();
     if (__sync_bool_compare_and_swap(&s_tp_dispatch_tid, 0L, tid)) {
-        bool consumed = dispatch_event_fast(ev, false, false);
+        uint32_t kact = dispatch_event_fast(ev, false, false);
+        bool full_block = g_rt.plugin_active &&
+                          (g_rt.input.menu_visible || g_rt.input.lut_drawer_open ||
+                           g_rt.input.mode_dial_visible || g_rt.input.mode_dial_applying);
+        bool consumed = ((kact & ZVP_ACT_CONSUME_SYS) != 0u) || full_block;
         mark_thread_suppress(tid, consumed, 0);
         if (consumed) {
             __sync_bool_compare_and_swap(&s_tp_dispatch_tid, tid, 0L);
@@ -3733,7 +3747,9 @@ void _ZN2ux6wgtsys12WidgetSystem14postMousePressEhhNS_4core8MsecTimeE(void *self
         real_fn = (fn_post_mouse_btn_t)dlsym(RTLD_NEXT, "_ZN2ux6wgtsys12WidgetSystem14postMousePressEhhNS_4core8MsecTimeE");
     }
     if (g_rt.plugin_active &&
-        (g_rt.input.menu_visible || g_rt.input.lut_drawer_open || g_rt.input.mini_touch_active ||
+        (g_rt.input.menu_visible || g_rt.input.lut_drawer_open ||
+         g_rt.input.mode_dial_visible || g_rt.input.mode_dial_applying ||
+         g_rt.input.mini_touch_active ||
          g_rt.input.edge_watch_active || g_rt.input.edge_swipe_consumed_until_up)) {
         return;
     }
@@ -3749,7 +3765,9 @@ void _ZN2ux6wgtsys12WidgetSystem13postMouseMoveEhssNS_4core8MsecTimeE(void *self
         real_fn = (fn_post_mouse_move_t)dlsym(RTLD_NEXT, "_ZN2ux6wgtsys12WidgetSystem13postMouseMoveEhssNS_4core8MsecTimeE");
     }
     if (g_rt.plugin_active &&
-        (g_rt.input.menu_visible || g_rt.input.lut_drawer_open || g_rt.input.mini_touch_active ||
+        (g_rt.input.menu_visible || g_rt.input.lut_drawer_open ||
+         g_rt.input.mode_dial_visible || g_rt.input.mode_dial_applying ||
+         g_rt.input.mini_touch_active ||
          g_rt.input.edge_watch_active || g_rt.input.edge_swipe_consumed_until_up)) {
         return;
     }
@@ -3765,7 +3783,9 @@ void _ZN2ux6wgtsys12WidgetSystem16postMouseReleaseEhhNS_4core8MsecTimeE(void *se
         real_fn = (fn_post_mouse_btn_t)dlsym(RTLD_NEXT, "_ZN2ux6wgtsys12WidgetSystem16postMouseReleaseEhhNS_4core8MsecTimeE");
     }
     if (g_rt.plugin_active &&
-        (g_rt.input.menu_visible || g_rt.input.lut_drawer_open || g_rt.input.mini_touch_active ||
+        (g_rt.input.menu_visible || g_rt.input.lut_drawer_open ||
+         g_rt.input.mode_dial_visible || g_rt.input.mode_dial_applying ||
+         g_rt.input.mini_touch_active ||
          g_rt.input.edge_watch_active || g_rt.input.edge_swipe_consumed_until_up ||
          g_rt.input.mini_suppress_release)) {
         g_rt.input.mini_suppress_release = false;
@@ -4103,6 +4123,10 @@ void *_ZN12InputService11createEventEmh(void *self, unsigned long ev_id, unsigne
             return NULL;
         }
         if (mode_dial_filter_create_event(ev32_s)) {
+            return NULL;
+        }
+        if ((g_rt.input.mode_dial_visible || g_rt.input.mode_dial_applying) &&
+            is_touch_event_id(ev_id)) {
             return NULL;
         }
     }

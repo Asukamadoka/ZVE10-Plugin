@@ -638,7 +638,8 @@ bool zvp_input_can_open_lut_drawer(const zvp_input_state_t *st)
 #if ZVP_FEAT_LUT
     return st && st->edge_swipe_enabled &&
            !st->menu_visible && !st->lut_drawer_open &&
-           !st->playback_active && !st->native_ui_open;
+           !st->playback_active && !st->native_ui_open &&
+           !st->mode_dial_visible && !st->mode_dial_applying;
 #else
     (void)st;
     return false;
@@ -1458,6 +1459,22 @@ uint32_t zvp_input_process_touch(zvp_input_state_t *st,
     }
 
     if (!st->menu_visible && !st->lut_drawer_open) {
+        /* 0. 虚拟模式拨盘显示或后台应用期间：全屏吞掉触控，防止透传至取景界面 */
+        if (st->mode_dial_visible || st->mode_dial_applying) {
+            st->edge_watch_active = false;
+            st->mini_touch_active = false;
+            st->touch_x = x;
+            st->touch_y = y;
+            if (is_down) {
+                st->touch_pressed = true;
+                st->edge_swipe_consumed_until_up = true;
+            } else {
+                st->touch_pressed = false;
+                st->mini_suppress_release = true;
+            }
+            return ZVP_ACT_CONSUME_SYS;
+        }
+
         /* 1. 已处于左缘或右缘内滑监听状态 */
         if (st->edge_watch_active) {
             if (!is_down) {

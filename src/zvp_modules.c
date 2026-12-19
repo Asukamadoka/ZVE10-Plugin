@@ -626,11 +626,19 @@ static const zvp_module_t k_mod_wifi = {
 };
 #endif /* ZVP_FEAT_WIFI5G */
 
+static int mod_recovery_post_success(void *user_data)
+{
+    (void)user_data;
+    zvp_runtime_reset_prefs();
+    return 0;
+}
+
 static int mod_recovery_init(zvp_runtime_t *rt, uint32_t c1_code)
 {
     (void)c1_code;
     zvp_recovery_init(&rt->rec);
     zvp_recovery_set_full_reset_cb(&rt->rec, zvp_runtime_full_reset_cb, rt);
+    zvp_recovery_set_post_success_cb(&rt->rec, mod_recovery_post_success, rt);
     return 0;
 }
 

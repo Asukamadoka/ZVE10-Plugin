@@ -26,6 +26,17 @@ void zvp_recovery_set_full_reset_cb(zvp_recovery_ctx_t *rec,
     rec->full_reset_user = user_data;
 }
 
+void zvp_recovery_set_post_success_cb(zvp_recovery_ctx_t *rec,
+                                      zvp_recovery_extra_fn cb,
+                                      void *user_data)
+{
+    if (!rec) {
+        return;
+    }
+    rec->post_success_cb = cb;
+    rec->post_success_user = user_data;
+}
+
 void zvp_recovery_tick(zvp_recovery_ctx_t *rec, uint64_t now_ms)
 {
     if (!rec) {
@@ -132,6 +143,14 @@ zvp_recovery_phase_t zvp_recovery_trigger(zvp_recovery_ctx_t *rec,
 
     if (rec->full_reset_cb) {
         if (rec->full_reset_cb(rec->full_reset_user) != 0) {
+            rc_extra = -1;
+        }
+    }
+
+    /* 仅全部回滚成功后才执行收尾清理（删除 prefs 等）；部分失败保留 prefs，
+     * 让下次开机门禁回滚仍能取到其中的原厂 Wi-Fi / 缩放 Backup 备份字段 */
+    if (rc_mem == 0 && rc_bk == 0 && rc_extra == 0 && rec->post_success_cb) {
+        if (rec->post_success_cb(rec->post_success_user) != 0) {
             rc_extra = -1;
         }
     }

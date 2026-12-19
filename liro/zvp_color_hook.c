@@ -455,6 +455,13 @@ static void zvp_cc_pre(void *param2, uint32_t is_capture, uint32_t orig_idx, zvp
                 shm->coord_coef_dirty[slot_idx] = 0U;
             }
         }
+        if (shm->coord_lut_dirty[slot_idx] != 0U &&
+            is_capture == 0U &&
+            shm->mode == ZVP_COLOR_MODE_ACTIVE) {
+            /* 清除上一帧由插件置位的 LUT_WRITE_FLAG，防止 orig_fn 条件跳过写盘时自激回环导致每帧 DMA 风暴 */
+            *(volatile uint8_t *)(coord_out + ZVP_CC_OFF_LUT_WRITE_FLAG) = 0U;
+            zvp_dmb();
+        }
     }
 
     for (i = 0U; i < 9U; ++i) {
@@ -791,7 +798,7 @@ static void zvp_cc_post(void *param1, void *param2, uint32_t is_capture, uint32_
             if ((bank->flags & ZVP_COLOR_FLAG_FORCE_LUT_WRITE) != 0U) {
                 do_write = 1U;
             }
-            if (shm->coord_lut_gen[slot_idx] != bank->generation) {
+            if (shm->coord_lut_gen[slot_idx] != bank->generation || shm->hw_lut3d_dirty == 0U) {
                 shm->coord_lut_gen[slot_idx] = bank->generation;
                 shm->live_lut_applied_gen = bank->generation;
                 need_rearm = 1U;
@@ -800,7 +807,14 @@ static void zvp_cc_post(void *param1, void *param2, uint32_t is_capture, uint32_
             if (shm->diag_inited != 0U && shm->diag_prev_live_idx != orig_idx) {
                 ev_triggers |= ZVP_DIAG_EV_SLOT_CHG;
             }
-            if (shm->sampled_stock_lut_ptr == 0U || zvp_is_zero_lut_va(shm, shm->sampled_stock_lut_ptr) != 0U) {
+            /* Issue #125: 0x63aff918 稳态（含 S&Q / 录像）每帧都会写 LUT_PTR=0, WF=0 以沿用 SRAM 中已加载的 3D LUT；
+             * 严禁仅因 PTR==0 就每帧置 WF=1 发起 1620B DMA（会与 ISP 扫描行竞争并烧出闪动黑线）。
+             * 仅在刚切入 VTable B[1] (orig_idx==10, 0x63de87b6 全清零) 或检测到 BYPASS 零恒等冲洗表时重武装。 */
+            if ((orig_idx == 10U &&
+                 (shm->diag_inited == 0U || shm->diag_prev_live_idx != 10U) &&
+                 shm->sampled_stock_lut_ptr == 0U &&
+                 shm->sampled_stock_lut_en == 0U) ||
+                zvp_is_zero_lut_va(shm, shm->sampled_stock_lut_ptr) != 0U) {
                 need_rearm = 1U;
                 shm->lut_reset_hits += 1U;
                 ev_triggers |= ZVP_DIAG_EV_PTR_ZERO;

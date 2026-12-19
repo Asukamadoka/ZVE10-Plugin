@@ -74,7 +74,7 @@ static bool cal_is_active_vph(const zvp_color_cal_ctx_t *ctx)
 static const zvp_cal_preset_info_t s_cal_presets[ZVP_CAL_PRESET_COUNT] = {
     { ZVP_TR("自定义调节", "Custom Adjust", "Tự chỉnh", "カスタム調整", "ปรับกำหนดเอง"),     ZVP_TR("自定义", "Custom", "Tùy chỉnh", "カスタム", "กำหนดเอง"),   ZVP_CAL_PRESET_BRIGHT_KEEP, { {   0,   0,   0,   0,   0,   0,   0,   0 } } },
     { ZVP_TR("D65 标准中性", "D65 Standard", "Chuẩn D65", "D65 標準ニュートラル", "มาตรฐาน D65"),    ZVP_TR("D65标准", "D65 Std", "D65", "D65標準", "D65"), ZVP_CAL_PRESET_BRIGHT_KEEP, { {   6,   2,   0,   2,   0,   0,   0,   0 } } },
-    { ZVP_TR("@老陈", "@LaoChen", "@LaoChen", "@LaoChen", "@LaoChen"),   ZVP_TR("@老陈", "@LaoChen", "@LaoChen", "@LaoChen", "@LaoChen"), ZVP_CAL_BRIGHT_P1, { {  -1,  -3,  -3,  -2, -15,   0,  -1,   0 } } },
+    { ZVP_TR("@老陈", "@LaoChen", "@LaoChen", "@LaoChen", "@LaoChen"),   ZVP_TR("@老陈", "@LaoChen", "@LaoChen", "@LaoChen", "@LaoChen"), ZVP_CAL_BRIGHT_P1, { {  -1,  -3,  -3,  -2, -15,   0,   1,   0 } } },
     { ZVP_TR("清晰冷白监看", "Crisp Cool White", "Trắng lạnh", "クリア寒色ホワイト", "ขาวเย็นคมชัด"),ZVP_TR("冷白", "Cool", "Lạnh", "寒色白", "ขาวเย็น"),       ZVP_CAL_PRESET_BRIGHT_KEEP, { {  -8,   0,   4,   6,   2,   0,   0,   0 } } },
     { ZVP_TR("户外高反差", "Outdoor Hi-Con", "Tương phản cao ngoài trời", "屋外ハイコントラスト", "คอนทราสต์สูงกลางแจ้ง"),    ZVP_TR("高对比", "Hi-Con", "T.phản cao", "高コント", "คอนสูง"),   ZVP_CAL_PRESET_BRIGHT_KEEP, { {   2,   0,   6,  12,   5,   0,   0,   0 } } },
     { ZVP_TR("低饱和灰度向", "Low-Sat Neutral", "Trung tính ít bão hòa", "低彩度ニュートラル", "สีอิ่มต่ำเป็นกลาง"), ZVP_TR("低饱和", "Low-Sat", "Ít bão hòa", "低彩度", "สีอิ่มต่ำ"),  ZVP_CAL_PRESET_BRIGHT_KEEP, { {   0,   0, -14,   2,   0,   0,   0,   0 } } },
@@ -1926,6 +1926,7 @@ int zvp_color_cal_shutdown_reset(zvp_color_cal_ctx_t *ctx, bool delete_cfg)
     if (!ctx) {
         return -EINVAL;
     }
+    const uint8_t prev_bright = ctx->active_bright;
     if (ctx->hw_bright_sync_pending && ctx->ops.sync_hw_backup) {
         (void)ctx->ops.sync_hw_backup();
     }
@@ -1951,13 +1952,40 @@ int zvp_color_cal_shutdown_reset(zvp_color_cal_ctx_t *ctx, bool delete_cfg)
              ZVP_TR("未开启 · 使用出厂面板校准", "OFF · Factory panel cal", "Tắt · Màu LCD gốc", "切 · 工場出荷液晶キャリブ", "ปิด · ใช้สีจอโรงงาน"));
 
     int rc = 0;
+    /* 仅安全复位 (delete_cfg=true) 时把预设（如 @老陈 → +1 档）改写的原生显示器亮度同步回标准档（手动 0）；
+     * 正常关机退出 (delete_cfg=false) 绝不得改写用户当前的原生硬件亮度设置。 */
+    if (delete_cfg && prev_bright != ZVP_CAL_BRIGHT_0 && ctx->ops.set_bright_level) {
+        int hw_rc = ctx->ops.set_bright_level(ZVP_CAL_BRIGHT_0);
+        if (hw_rc < 0) {
+            snprintf(ctx->last_msg, sizeof(ctx->last_msg),
+                     ZVP_TR("恢复原生亮度失败 (%d)", "Restore bright failed (%d)", "Lỗi khôi phục độ sáng (%d)", "明るさ復元失敗 (%d)", "คืนค่าความสว่างพลาด (%d)"), hw_rc);
+            rc = hw_rc;
+        } else {
+            ctx->has_hw_bright = true;
+            uint8_t hw_now = ZVP_CAL_BRIGHT_0;
+            if (poll_hw_bright(ctx, &hw_now) && hw_now == ZVP_CAL_BRIGHT_0) {
+                if (ctx->ops.sync_hw_backup) {
+                    (void)ctx->ops.sync_hw_backup();
+                }
+            } else if (ctx->ops.sync_hw_backup) {
+                /* ModelDisplay 异步落定：交给 tick 回读确认后再 sync Backup */
+                ctx->hw_bright_sync_pending = true;
+                ctx->hw_bright_sync_target = ZVP_CAL_BRIGHT_0;
+                ctx->hw_bright_sync_tries = 0u;
+                ctx->hw_bright_sync_next_ms = 0u;
+            }
+        }
+    }
     sync_source_templates(ctx, false);
     if (ctx->factory_captured) {
         zvp_cal_hw_payload_t base_pay;
         resolve_active_base_payload(ctx, &base_pay);
-        rc = write_slot0_and_trigger(&ctx->ops, &base_pay);
+        int slot_rc = write_slot0_and_trigger(&ctx->ops, &base_pay);
+        if (rc == 0) {
+            rc = slot_rc;
+        }
         ctx->applied_slot0 = base_pay;
-        ctx->has_applied = (rc == 0);
+        ctx->has_applied = (slot_rc == 0);
     }
     if (delete_cfg && ctx->ops.remove_file) {
         (void)ctx->ops.remove_file(ZVP_CAL_CFG_PATH);

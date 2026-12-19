@@ -324,14 +324,34 @@ static void fill_repeated_le16(uint8_t *buf, size_t count, uint16_t val)
     }
 }
 
+static bool check_uniform_le16(const uint8_t *buf, size_t count)
+{
+    if (count == 0u) {
+        return false;
+    }
+    uint8_t lo = buf[0];
+    uint8_t hi = buf[1];
+    for (size_t i = 1u; i < count; i++) {
+        if (buf[i * 2u] != lo || buf[i * 2u + 1u] != hi) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool verify_yap_signature(const uint8_t *b)
 {
     if (b[0x26] != 0x01u || b[0x27] != 0x01u) return false; /* apc_lpf */
     if (b[0x2c] != 0x01u || b[0x2d] != 0x01u) return false; /* apc_mask tail */
-    if (!check_repeated_le16(b + 0x0be, 11u, 0x0000u)) return false; /* yld_slope_l */
-    if (!check_repeated_le16(b + 0x0e4, 11u, 0x0008u)) return false; /* yld_slope_h */
-    if (!check_repeated_le16(b + 0x110, 11u, 0x0040u)) return false; /* yld_ofst_l */
-    if (!check_repeated_le16(b + 0x13c, 11u, 0x00d5u)) return false; /* yld_sofst_h */
+    /* 下面四组是 11 通道 tone 参数。原厂固件会按拍摄模式/风格改写其数值
+     * （实机观测：yld_slope_l 0→6、yld_slope_h 8→10、yld_ofst_l 0x40→0x24、
+     *  yld_sofst_h 0xd5→0xde），锁死具体值会导致安全复位在校验阶段误拒、
+     *  整次复位返回失败（phase=FAILED）而无法还原胶片颗粒。
+     *  颗粒写入本身不触碰这四组字段，因此这里只校验 11 通道一致的结构特征。 */
+    if (!check_uniform_le16(b + 0x0be, 11u)) return false; /* yld_slope_l */
+    if (!check_uniform_le16(b + 0x0e4, 11u)) return false; /* yld_slope_h */
+    if (!check_uniform_le16(b + 0x110, 11u)) return false; /* yld_ofst_l */
+    if (!check_uniform_le16(b + 0x13c, 11u)) return false; /* yld_sofst_h */
     if (!check_repeated_le16(b + 0x15c,  6u, 0x0001u)) return false; /* acmpm_6 */
     return true;
 }

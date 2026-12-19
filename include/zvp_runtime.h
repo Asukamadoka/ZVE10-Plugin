@@ -286,10 +286,10 @@ typedef enum {
     ZVP_LUT_CAT_FAV = 0,
     ZVP_LUT_CAT_SONY = 1,
     ZVP_LUT_CAT_FUJI = 2,
-    ZVP_LUT_CAT_HASSEL = 3,
-    ZVP_LUT_CAT_RICOH = 4,
-    ZVP_LUT_CAT_LUMIX = 5,
-    ZVP_LUT_CAT_ARRI = 6,
+    ZVP_LUT_CAT_RICOH = 3,
+    ZVP_LUT_CAT_LUMIX = 4,
+    ZVP_LUT_CAT_HASSEL_LEICA = 5,
+    ZVP_LUT_CAT_CINEMA = 6,
     ZVP_LUT_CAT_OTHER = 7,
     ZVP_LUT_CAT_COUNT = 8
 } zvp_lut_cat_e;

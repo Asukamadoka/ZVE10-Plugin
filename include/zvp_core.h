@@ -149,12 +149,19 @@ typedef struct zvp_recovery_ctx {
     char status_text[96];
     zvp_recovery_extra_fn full_reset_cb;
     void *full_reset_user;
+    /* 仅在内存补丁、Backup 与全量模块回滚全部成功后执行（如删除 prefs），
+     * 失败时保留 prefs 供下次开机门禁回滚继续使用其中的原厂备份字段 */
+    zvp_recovery_extra_fn post_success_cb;
+    void *post_success_user;
 } zvp_recovery_ctx_t;
 
 void zvp_recovery_init(zvp_recovery_ctx_t *rec);
 void zvp_recovery_set_full_reset_cb(zvp_recovery_ctx_t *rec,
                                     zvp_recovery_extra_fn cb,
                                     void *user_data);
+void zvp_recovery_set_post_success_cb(zvp_recovery_ctx_t *rec,
+                                      zvp_recovery_extra_fn cb,
+                                      void *user_data);
 void zvp_recovery_tick(zvp_recovery_ctx_t *rec, uint64_t now_ms);
 /* 首次调用进入 ARMED，3 秒内二次调用执行全量原子回滚 */
 zvp_recovery_phase_t zvp_recovery_trigger(zvp_recovery_ctx_t *rec,

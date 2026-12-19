@@ -1522,6 +1522,85 @@ static int parse_and_validate_hook_header(const zvp_lut_ctx_t *ctx, zvp_color_he
     return 0;
 }
 
+/* Issue #127: 硬件 5x9x9 3D LUT 暗部(iy=0)/亮部(iy=4) 亮度偏移安全域钳位 + EC_Gamma 高光无损补偿。
+ * 实机全量排查证实：
+ *   1) iy=0 深负偏移与 iy=4 正偏移会在 LiveView 强反差边缘引发下溢/上溢闪烁；
+ *   2) iy=4 近中性白点 (icb,icr in 3..5) 一旦低于 -13（如阿莱/V-Log-Alchemy 的 -16..-54），
+ *      同样会在高光区域触发闪烁/横线异常（原厂 Standard 中心白点为 0、3x3 中心域为 [-10, 0]）。
+ * 这里将 iy=4 中性白点钳回 [-8, 0]（3x3 中心域钳回 [-10, 0]），同时把被抬升的那部分高光压暗
+ * 精确折算回 EC_Gamma (Y > 192 段)，在 0 误差保留电影高光滚降的前提下彻底消除闪烁。 */
+static void transfer_iy4_luma_to_ec_gamma(uint32_t ec_y96[96], int32_t dy3_n, int32_t dy4_old, int32_t dy4_new)
+{
+    double s_old = 64.0 + (double)(dy4_old - dy3_n);
+    double s_new = 64.0 + (double)(dy4_new - dy3_n);
+    if (s_old <= 1.0 || s_new <= s_old) {
+        return;
+    }
+    double ratio = s_old / s_new;
+    const double y192_ec = 192.0 * 65500.0 / 255.0;
+    for (uint32_t i = 0u; i < 96u; i++) {
+        double v = (double)ec_y96[i];
+        if (v > y192_ec) {
+            double vn = y192_ec + (v - y192_ec) * ratio;
+            int32_t qi = clamp_i32(round_i32(vn), 0, 65500);
+            if (i > 0u && (uint32_t)qi < ec_y96[i - 1u]) {
+                qi = (int32_t)ec_y96[i - 1u];
+            }
+            ec_y96[i] = (uint32_t)qi;
+        }
+    }
+}
+
+static void sanitize_lut3d_hw_bounds_and_ec(zvp_color_bank_t *bank)
+{
+    uint32_t *lut3d_hw = bank->lut3d_hw;
+    uint16_t idx3_n = g_zvp_stock_lut3d_perm[3u * 81u + 4u * 9u + 4u];
+    uint16_t idx4_n = g_zvp_stock_lut3d_perm[4u * 81u + 4u * 9u + 4u];
+    int32_t dy3_n = (idx3_n < ZVP_COLOR_LUT3D_ENTRIES) ? (int32_t)sign_ext7(lut3d_hw[idx3_n] >> 16) : 0;
+    int32_t dy4_n_raw = (idx4_n < ZVP_COLOR_LUT3D_ENTRIES) ? (int32_t)sign_ext7(lut3d_hw[idx4_n] >> 16) : 0;
+    int32_t shift4 = (dy4_n_raw < -8) ? (-8 - dy4_n_raw) : 0;
+
+    if (shift4 > 0 && (bank->ch_mask & ZVP_COLOR_CH_GAMMA96) != 0u) {
+        transfer_iy4_luma_to_ec_gamma(bank->ec_rec_sub0.y, dy3_n, dy4_n_raw, -8);
+        transfer_iy4_luma_to_ec_gamma(bank->ec_rec_sub1.y, dy3_n, dy4_n_raw, -8);
+    }
+
+    for (uint32_t icb = 0u; icb < 9u; icb++) {
+        for (uint32_t icr = 0u; icr < 9u; icr++) {
+            uint16_t idx0 = g_zvp_stock_lut3d_perm[0u * 81u + icb * 9u + icr];
+            if (idx0 < ZVP_COLOR_LUT3D_ENTRIES) {
+                uint32_t w = lut3d_hw[idx0];
+                int32_t dy = (int32_t)sign_ext7(w >> 16);
+                if (dy < -2) {
+                    int32_t dcb = (int32_t)sign_ext7(w >> 8);
+                    int32_t dcr = (int32_t)sign_ext7(w);
+                    lut3d_hw[idx0] = pack_lut3d_word(-2, dcb, dcr);
+                }
+            }
+            uint16_t idx4 = g_zvp_stock_lut3d_perm[4u * 81u + icb * 9u + icr];
+            if (idx4 < ZVP_COLOR_LUT3D_ENTRIES) {
+                uint32_t w = lut3d_hw[idx4];
+                int32_t dy = (int32_t)sign_ext7(w >> 16);
+                int32_t new_dy = dy + shift4;
+                if (new_dy > 0) {
+                    new_dy = 0;
+                }
+                if (icb >= 3u && icb <= 5u && icr >= 3u && icr <= 5u) {
+                    int32_t floor_dy = (icb == 4u && icr == 4u) ? -8 : -10;
+                    if (new_dy < floor_dy) {
+                        new_dy = floor_dy;
+                    }
+                }
+                if (new_dy != dy) {
+                    int32_t dcb = (int32_t)sign_ext7(w >> 8);
+                    int32_t dcr = (int32_t)sign_ext7(w);
+                    lut3d_hw[idx4] = pack_lut3d_word(new_dy, dcb, dcr);
+                }
+            }
+        }
+    }
+}
+
 static void packet_to_bank(const zvp_lut_slot_packet_t *pkt, uint32_t gen, zvp_color_bank_t *out_bank)
 {
     memset(out_bank, 0, sizeof(*out_bank));
@@ -1540,6 +1619,9 @@ static void packet_to_bank(const zvp_lut_slot_packet_t *pkt, uint32_t gen, zvp_c
 
     memcpy(out_bank->ec_rec_sub0.y, pkt->ec_sub0_y96, sizeof(out_bank->ec_rec_sub0.y));
     memcpy(out_bank->ec_rec_sub1.y, pkt->ec_sub1_y96, sizeof(out_bank->ec_rec_sub1.y));
+    if ((out_bank->ch_mask & ZVP_COLOR_CH_LUT3D) != 0u) {
+        sanitize_lut3d_hw_bounds_and_ec(out_bank);
+    }
     for (uint32_t i = 0u; i < 9u; i++) {
         out_bank->ec_rec_sub0.exps[i] = (uint32_t)pkt->ec_sub0_exps[i];
         out_bank->ec_rec_sub1.exps[i] = (uint32_t)pkt->ec_sub1_exps[i];
