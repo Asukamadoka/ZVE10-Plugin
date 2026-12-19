@@ -41,6 +41,9 @@
 #if ZVP_FEAT_FILTER_LOG
 #include "zvp_filter_log.h"
 #endif
+#if ZVP_FEAT_REC_LOCK
+#include "zvp_rec_lock.h"
+#endif
 #if ZVP_ENABLE_RAW14_PATCH
 #include "zvp_raw14_patch.h"
 #endif
@@ -3672,8 +3675,8 @@ static void test_zoom_lever_remap(void)
     assert(zvp_input_is_zoom_keycode(ZVP_KEY_ZOOM_T_AUX));
     assert(!zvp_input_is_zoom_keycode(ZVP_KEY_ISO));
 
-    /* 验证全部 27 个配置项的标签与目标键码表有效性（虚拟模式拨盘与姿势引导不占原厂键槽） */
-    assert(ZVP_ZOOM_FUNC_COUNT == 27);
+    /* 验证全部 28 个配置项的标签与目标键码表有效性（虚拟模式拨盘、姿势引导与手动 AWB 锁定不占原厂键槽） */
+    assert(ZVP_ZOOM_FUNC_COUNT == 28);
     for (uint32_t f = 0u; f < ZVP_ZOOM_FUNC_COUNT; f++) {
         const char *zh = zvp_zoom_func_label((zvp_zoom_func_t)f, ZVP_LABEL_ZH);
         const char *en = zvp_zoom_func_label((zvp_zoom_func_t)f, ZVP_LABEL_EN);
@@ -3684,7 +3687,8 @@ static void test_zoom_lever_remap(void)
         if (!zvp_zoom_func_selectable((zvp_zoom_func_t)f) ||
             f == ZVP_ZOOM_FUNC_STOCK || f == ZVP_ZOOM_FUNC_DISABLE ||
             f == ZVP_ZOOM_FUNC_SAFETY_SHUTTER || f == ZVP_ZOOM_FUNC_LUT_DRAWER ||
-            f == ZVP_ZOOM_FUNC_MODE_DIAL || f == ZVP_ZOOM_FUNC_POSE_GUIDE) {
+            f == ZVP_ZOOM_FUNC_MODE_DIAL || f == ZVP_ZOOM_FUNC_POSE_GUIDE ||
+            f == ZVP_ZOOM_FUNC_AWB_LOCK) {
             assert(kc == 0u);
         } else {
             assert((kc & 0xFFFF0000u) == 0x15010000u);
@@ -11222,6 +11226,224 @@ static void test_awb_patch_apply_restore_and_guards(void)
 }
 #endif /* ZVP_ENABLE_AWB_PATCH */
 
+#if ZVP_FEAT_REC_LOCK
+static struct {
+    bool     recording;
+    bool     wb_valid;
+    int      wb_mode;
+    int      ael_state;
+    int      awbl_state;
+    bool     async_lag;
+    int      set_ael_calls;
+    int      last_ael_val;
+    int      set_awbl_calls;
+    int      last_awbl_lock;
+    uint8_t  cfg_buf[64];
+    size_t   cfg_len;
+    bool     cfg_exists;
+    int      cfg_removes;
+} s_rl_mock;
+
+static void rl_mock_reset(void)
+{
+    memset(&s_rl_mock, 0, sizeof(s_rl_mock));
+    s_rl_mock.wb_valid = true;
+    s_rl_mock.wb_mode = ZVP_RECLOCK_WB_MODE_AUTO;
+    s_rl_mock.ael_state = ZVP_RECLOCK_AEL_UNLOCKED;
+    s_rl_mock.awbl_state = ZVP_RECLOCK_AWBL_OFF;
+    s_rl_mock.last_ael_val = -1;
+    s_rl_mock.last_awbl_lock = -1;
+}
+
+static int rl_mock_read_file(const char *path, void *buf, size_t cap, size_t *out_len)
+{
+    (void)path;
+    if (!s_rl_mock.cfg_exists || s_rl_mock.cfg_len > cap) return -ENOENT;
+    memcpy(buf, s_rl_mock.cfg_buf, s_rl_mock.cfg_len);
+    if (out_len) *out_len = s_rl_mock.cfg_len;
+    return 0;
+}
+
+static int rl_mock_write_file(const char *dir, const char *path, const void *buf, size_t len)
+{
+    (void)dir; (void)path;
+    if (len > sizeof(s_rl_mock.cfg_buf)) return -ENOMEM;
+    memcpy(s_rl_mock.cfg_buf, buf, len);
+    s_rl_mock.cfg_len = len;
+    s_rl_mock.cfg_exists = true;
+    return 0;
+}
+
+static int rl_mock_remove_file(const char *path)
+{
+    (void)path;
+    s_rl_mock.cfg_exists = false;
+    s_rl_mock.cfg_len = 0u;
+    s_rl_mock.cfg_removes++;
+    return 0;
+}
+
+static bool rl_mock_is_rec(void) { return s_rl_mock.recording; }
+static bool rl_mock_read_wb(int *out_mode)
+{
+    if (!s_rl_mock.wb_valid) return false;
+    if (out_mode) *out_mode = s_rl_mock.wb_mode;
+    return true;
+}
+static int rl_mock_get_ael(void) { return s_rl_mock.ael_state; }
+static int rl_mock_set_ael(int v)
+{
+    s_rl_mock.set_ael_calls++;
+    s_rl_mock.last_ael_val = v;
+    if (!s_rl_mock.async_lag) {
+        s_rl_mock.ael_state = v;
+    }
+    return 0;
+}
+static int rl_mock_get_awbl(void) { return s_rl_mock.awbl_state; }
+static int rl_mock_set_awbl(bool lock)
+{
+    s_rl_mock.set_awbl_calls++;
+    s_rl_mock.last_awbl_lock = lock ? 1 : 0;
+    if (!s_rl_mock.async_lag) {
+        s_rl_mock.awbl_state = lock ? ZVP_RECLOCK_AWBL_ON : ZVP_RECLOCK_AWBL_OFF;
+    }
+    return 0;
+}
+
+static void test_rec_lock_state_machine_and_zoom_lever(void)
+{
+    rl_mock_reset();
+    zvp_rec_lock_ops_t ops;
+    memset(&ops, 0, sizeof(ops));
+    ops.read_file         = rl_mock_read_file;
+    ops.atomic_write_file = rl_mock_write_file;
+    ops.remove_file       = rl_mock_remove_file;
+    ops.is_recording      = rl_mock_is_rec;
+    ops.read_wb_mode      = rl_mock_read_wb;
+    ops.get_ael           = rl_mock_get_ael;
+    ops.set_ael           = rl_mock_set_ael;
+    ops.get_awbl          = rl_mock_get_awbl;
+    ops.set_awbl          = rl_mock_set_awbl;
+
+    zvp_rec_lock_ctx_t ctx;
+    assert(zvp_rec_lock_init(&ctx, &ops) == 0);
+    assert(ctx.mode == ZVP_REC_LOCK_OFF);
+    assert(!zvp_rec_lock_is_awb_locked(&ctx));
+
+    /* 1. 默认 OFF 时开录不触发任何锁定 */
+    s_rl_mock.recording = true;
+    assert(!zvp_rec_lock_tick(&ctx, 1000u, true));
+    assert(s_rl_mock.set_ael_calls == 0 && s_rl_mock.set_awbl_calls == 0);
+    s_rl_mock.recording = false;
+    (void)zvp_rec_lock_tick(&ctx, 1100u, true);
+
+    /* 2. 4 档循环与持久化回读 */
+    assert(zvp_rec_lock_cycle_mode(&ctx, 1200u) == ZVP_REC_LOCK_AWB);
+    assert(zvp_rec_lock_cycle_mode(&ctx, 1210u) == ZVP_REC_LOCK_AE);
+    assert(zvp_rec_lock_cycle_mode(&ctx, 1220u) == ZVP_REC_LOCK_BOTH);
+    assert(s_rl_mock.cfg_exists);
+
+    zvp_rec_lock_ctx_t reloaded;
+    assert(zvp_rec_lock_init(&reloaded, &ops) == 0);
+    assert(reloaded.mode == ZVP_REC_LOCK_BOTH);
+
+    /* 3. BOTH 模式：开录同步锁 AWB + AE，停录自动释放 */
+    s_rl_mock.recording = true;
+    assert(zvp_rec_lock_tick(&reloaded, 2000u, true));
+    assert(s_rl_mock.set_ael_calls == 1 && s_rl_mock.last_ael_val == ZVP_RECLOCK_AEL_LOCKED_NORMAL);
+    assert(s_rl_mock.set_awbl_calls == 1 && s_rl_mock.last_awbl_lock == 1);
+    assert(zvp_rec_lock_is_awb_locked(&reloaded));
+
+    s_rl_mock.recording = false;
+    assert(zvp_rec_lock_tick(&reloaded, 2500u, true));
+    assert(s_rl_mock.set_ael_calls == 2 && s_rl_mock.last_ael_val == ZVP_RECLOCK_AEL_UNLOCKED);
+    assert(s_rl_mock.set_awbl_calls == 2 && s_rl_mock.last_awbl_lock == 0);
+    assert(!zvp_rec_lock_is_awb_locked(&reloaded));
+
+    /* 4. 非 AWB 模式（手动色温）跳过 AWB Lock，仅锁 AE */
+    s_rl_mock.wb_mode = 5;
+    s_rl_mock.recording = true;
+    assert(!zvp_rec_lock_tick(&reloaded, 5000u, true));
+    assert(s_rl_mock.set_ael_calls == 3 && s_rl_mock.last_ael_val == ZVP_RECLOCK_AEL_LOCKED_NORMAL);
+    assert(s_rl_mock.set_awbl_calls == 2); /* 未新增 AWB 锁 */
+    assert(!zvp_rec_lock_is_awb_locked(&reloaded));
+    s_rl_mock.recording = false;
+    (void)zvp_rec_lock_tick(&reloaded, 5300u, true);
+    assert(s_rl_mock.set_ael_calls == 4 && s_rl_mock.last_ael_val == ZVP_RECLOCK_AEL_UNLOCKED);
+    s_rl_mock.wb_mode = ZVP_RECLOCK_WB_MODE_AUTO;
+
+    /* 5. 用户手动已锁 AE / 手动 AWB 锁：录像停录不得越权解锁 */
+    s_rl_mock.ael_state = ZVP_RECLOCK_AEL_LOCKED_NORMAL; /* 用户已手动 AEL */
+    assert(zvp_rec_lock_toggle_manual_awb(&reloaded, 8000u) == 1);
+    assert(zvp_rec_lock_is_awb_locked(&reloaded));
+    int ael_before = s_rl_mock.set_ael_calls;
+    int awb_before = s_rl_mock.set_awbl_calls;
+    s_rl_mock.recording = true;
+    (void)zvp_rec_lock_tick(&reloaded, 8200u, true);
+    assert(s_rl_mock.set_ael_calls == ael_before);
+    assert(s_rl_mock.set_awbl_calls == awb_before);
+    s_rl_mock.recording = false;
+    (void)zvp_rec_lock_tick(&reloaded, 8600u, true);
+    assert(s_rl_mock.set_ael_calls == ael_before); /* 未越权解用户 AEL */
+    assert(s_rl_mock.set_awbl_calls == awb_before); /* 保留手动 AWB 锁 */
+    assert(zvp_rec_lock_is_awb_locked(&reloaded));
+    /* 手动再次切换解锁 */
+    assert(zvp_rec_lock_toggle_manual_awb(&reloaded, 9000u) == 0);
+    assert(!zvp_rec_lock_is_awb_locked(&reloaded));
+    s_rl_mock.ael_state = ZVP_RECLOCK_AEL_UNLOCKED;
+
+    /* 6. 停录 <1200ms 宽限期内快速重录：即便模型缓存尚未刷新（停在 0 / 2），仍须再次加锁 */
+    s_rl_mock.async_lag = true;
+    s_rl_mock.ael_state = ZVP_RECLOCK_AEL_UNLOCKED;
+    s_rl_mock.awbl_state = ZVP_RECLOCK_AWBL_OFF;
+    s_rl_mock.recording = true;
+    (void)zvp_rec_lock_tick(&reloaded, 12000u, true);
+    /* 模拟异步刷新滞后：停录后缓存停在锁态 */
+    s_rl_mock.ael_state = ZVP_RECLOCK_AEL_LOCKED_NORMAL;
+    s_rl_mock.awbl_state = ZVP_RECLOCK_AWBL_ON;
+    s_rl_mock.recording = false;
+    (void)zvp_rec_lock_tick(&reloaded, 12500u, true);
+    int ael_after_stop = s_rl_mock.set_ael_calls;
+    int awb_after_stop = s_rl_mock.set_awbl_calls;
+    /* 400ms 后立刻重录（宽限期内） */
+    s_rl_mock.recording = true;
+    (void)zvp_rec_lock_tick(&reloaded, 12900u, true);
+    assert(s_rl_mock.set_ael_calls == ael_after_stop + 1 &&
+           s_rl_mock.last_ael_val == ZVP_RECLOCK_AEL_LOCKED_NORMAL);
+    assert(s_rl_mock.set_awbl_calls == awb_after_stop + 1 &&
+           s_rl_mock.last_awbl_lock == 1);
+    s_rl_mock.async_lag = false;
+
+    /* 7. 休眠静默 release_all 与安全复位 reset_factory 彻底释放并删配置 */
+    assert(zvp_rec_lock_toggle_manual_awb(&reloaded, 13000u) == 0); /* 解当前录像/手动 AWB 锁 */
+    assert(zvp_rec_lock_toggle_manual_awb(&reloaded, 13100u) == 1); /* 重新手动加锁 */
+    assert(zvp_rec_lock_reset_factory(&reloaded, 13200u) == 0);
+    assert(reloaded.mode == ZVP_REC_LOCK_OFF);
+    assert(!zvp_rec_lock_is_awb_locked(&reloaded));
+    assert(!s_rl_mock.cfg_exists && s_rl_mock.cfg_removes >= 1);
+
+    /* 8. 变焦拨杆 ZVP_ZOOM_FUNC_AWB_LOCK：不占虚拟槽，按下递增原子计数并吞掉按键 */
+    assert(zvp_zoom_func_selectable(ZVP_ZOOM_FUNC_AWB_LOCK));
+    zvp_zoom_slot_plan_t plan;
+    zvp_zoom_build_slot_plan(ZVP_ZOOM_FUNC_AWB_LOCK, ZVP_ZOOM_FUNC_STOCK, &plan);
+    assert(plan.vslot_used == 0u && plan.w_keycode == 0u && plan.t_keycode == 0u);
+
+    zvp_input_state_t ist;
+    zvp_input_init(&ist, ZVP_KEY_C1_DEFAULT);
+    zvp_input_set_zoom_map(&ist, ZVP_ZOOM_FUNC_AWB_LOCK, ZVP_ZOOM_FUNC_STOCK);
+    assert(ist.awb_lock_toggle_seq == 0u);
+    uint32_t act_p = zvp_input_process_key(&ist, ZVP_KEY_ZOOM_W, true, 14000u);
+    assert(act_p == ZVP_ACT_CONSUME_SYS);
+    assert(ist.awb_lock_toggle_seq == 1u);
+    uint32_t act_r = zvp_input_process_key(&ist, ZVP_KEY_ZOOM_W, false, 14050u);
+    assert(act_r == ZVP_ACT_CONSUME_SYS);
+    assert(ist.awb_lock_toggle_seq == 1u);
+
+    printf("  [OK] test_rec_lock_state_machine_and_zoom_lever\n");
+}
+#endif /* ZVP_FEAT_REC_LOCK */
+
 static void test_fsys_fat32_83_helpers(void)
 {
     /* 1. 合法 8.3 段 */
@@ -11384,6 +11606,9 @@ int main(void)
 #endif
 #if ZVP_FEAT_FILTER_LOG
     test_filter_log_pipeline();
+#endif
+#if ZVP_FEAT_REC_LOCK
+    test_rec_lock_state_machine_and_zoom_lever();
 #endif
     printf("[通过] zvp 全部核心逻辑单元测试通过！\n");
     return 0;
