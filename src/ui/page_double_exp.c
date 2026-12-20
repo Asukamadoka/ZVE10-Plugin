@@ -348,7 +348,7 @@ void zvp_ui_dexp_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         lv_obj_set_style_text_color(s_dexp_sub.rows[3].lbl_val, ZVP_COLOR_DANGER_RED, 0);
     } else {
         zvp_ui_set_label_if_changed(s_dexp_sub.rows[3].lbl_val,
-                                    ZVP_TR("开启武装 >", "Arm >", "Bật >", "待機開始 >", "เปิดใช้งาน >"));
+                                    ZVP_TR("立即启动 >", "Start >", "Bắt đầu >", "開始 >", "เริ่ม >"));
         lv_obj_set_style_text_color(s_dexp_sub.rows[3].lbl_val,
                                     (fb_running || fbrk_active || pose_active)
                                         ? ZVP_COLOR_TEXT_DIS

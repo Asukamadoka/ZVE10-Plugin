@@ -437,7 +437,7 @@ static void tools_build(zvp_ui_t *ui, lv_obj_t *page)
                        &s_tools.lbl_fbrk_desc, &s_tools.btn_fbrk_arm, &s_tools.lbl_fbrk_arm,
                        &s_tools.btn_fbrk_cfg,
                        ZVP_TR("胶片包围", "Film Bracket", "Bao phim", "フィルム連写", "คร่อมฟิล์ม"),
-                       ZVP_TR("开启武装", "Arm", "Bật", "待機開始", "เปิด"),
+                       ZVP_TR("立即启动", "Start", "Bắt đầu", "開始", "เริ่ม"),
                        on_fbrk_arm_clicked, on_fbrk_cfg_clicked);
         s_tools.top_primary[col] = s_tools.btn_fbrk_arm;
         s_tools.top_cfg[col] = s_tools.btn_fbrk_cfg;
@@ -452,7 +452,7 @@ static void tools_build(zvp_ui_t *ui, lv_obj_t *page)
                        &s_tools.lbl_dexp_desc, &s_tools.btn_dexp_arm, &s_tools.lbl_dexp_arm,
                        &s_tools.btn_dexp_cfg,
                        ZVP_TR("双重曝光", "Double Exp", "Phơi kép", "多重露光", "ภาพซ้อน"),
-                       ZVP_TR("开启武装", "Arm", "Bật", "待機開始", "เปิด"),
+                       ZVP_TR("立即启动", "Start", "Bắt đầu", "開始", "เริ่ม"),
                        on_dexp_arm_clicked, on_dexp_cfg_clicked);
         s_tools.top_primary[col] = s_tools.btn_dexp_arm;
         s_tools.top_cfg[col] = s_tools.btn_dexp_cfg;
@@ -626,7 +626,7 @@ static void tools_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     zvp_ui_set_mini_btn_tone(s_tools.btn_fbrk_arm, fbrk_act ? ZVP_UI_TONE_RED : ZVP_UI_TONE_AMBER);
     zvp_ui_set_label_if_changed(s_tools.lbl_fbrk_arm,
                                 fbrk_act ? ZVP_TR("退出武装", "Disarm", "Tắt", "待機解除", "ปิด")
-                                         : ZVP_TR("开启武装", "Arm", "Bật", "待機開始", "เปิด"));
+                                         : ZVP_TR("立即启动", "Start", "Bắt đầu", "開始", "เริ่ม"));
     zvp_ui_fbrk_subpage_refresh(ui, rt);
 #endif
 
@@ -653,7 +653,7 @@ static void tools_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     zvp_ui_set_mini_btn_tone(s_tools.btn_dexp_arm, dx_act ? ZVP_UI_TONE_RED : ZVP_UI_TONE_AMBER);
     zvp_ui_set_label_if_changed(s_tools.lbl_dexp_arm,
                                 dx_act ? ZVP_TR("退出武装", "Disarm", "Tắt", "待機解除", "ปิด")
-                                       : ZVP_TR("开启武装", "Arm", "Bật", "待機開始", "เปิด"));
+                                       : ZVP_TR("立即启动", "Start", "Bắt đầu", "開始", "เริ่ม"));
     zvp_ui_dexp_subpage_refresh(ui, rt);
 #endif
 

@@ -548,39 +548,98 @@ static int mod_pose_init(zvp_runtime_t *rt, uint32_t c1_code)
     zvp_pose_platform_ops_t pops;
     zvp_bridge_init_pose_ops(&pops);
     (void)zvp_pose_init(&rt->pose, &pops);
+    rt->handled_pose_param_seq = __atomic_load_n(&rt->input.pose_param_adjust_seq, __ATOMIC_ACQUIRE);
+    rt->handled_pose_s1_seq    = __atomic_load_n(&rt->input.pose_shutter_s1_seq, __ATOMIC_ACQUIRE);
+    zvp_input_set_pose_runtime_flags(&rt->input, false,
+                                     rt->pose.cfg.rocker_switch != 0u,
+                                     rt->pose.cfg.param_fade != 0u);
     return 0;
 }
 
 static bool mod_pose_tick(zvp_runtime_t *rt, uint64_t now_ms,
                           bool *out_need_ui_refresh, bool *out_need_overlay_sync)
 {
-    (void)out_need_ui_refresh;
     if (!rt->pose.initialized) return false;
-    if (zvp_pose_poll_movie_recording(&rt->pose, now_ms)) {
-        if (out_need_overlay_sync) *out_need_overlay_sync = true;
+    bool ui_dirty = false;
+    bool overlay_dirty = false;
+
+    /* 1. 消费 W/T 变焦拨杆无冲突顺序切姿增量（选项 A，零占 32 位 act_mask） */
+    int32_t step = __atomic_exchange_n(&rt->input.pose_step_delta, 0, __ATOMIC_ACQ_REL);
+    if (step != 0 && zvp_pose_is_active(&rt->pose)) {
+        if (zvp_pose_cycle_item(&rt->pose, (int)step) == 0) {
+            (void)zvp_pose_clear_param_fade(&rt->pose);
+            zvp_pose_show_toast(&rt->pose, now_ms);
+            zvp_runtime_save_prefs();
+            ui_dirty = true;
+            overlay_dirty = true;
+        }
     }
+
+    /* 2. 消费调参淡出 15% 与 S1 半按即时恢复信号 */
+    uint32_t cur_pseq = __atomic_load_n(&rt->input.pose_param_adjust_seq, __ATOMIC_ACQUIRE);
+    if (cur_pseq != rt->handled_pose_param_seq) {
+        rt->handled_pose_param_seq = cur_pseq;
+        if (zvp_pose_notify_param_adjust(&rt->pose, now_ms)) {
+            overlay_dirty = true;
+        }
+    }
+    uint32_t cur_s1 = __atomic_load_n(&rt->input.pose_shutter_s1_seq, __ATOMIC_ACQUIRE);
+    if (cur_s1 != rt->handled_pose_s1_seq) {
+        rt->handled_pose_s1_seq = cur_s1;
+        if (zvp_pose_clear_param_fade(&rt->pose)) {
+            overlay_dirty = true;
+        }
+    }
+
+    /* 3. 周期驱动：录像状态 + 重力朝向 300ms 防抖自动旋屏 + 1.8s 淡出到期 + 1.2s 胶囊到期 */
+    if (zvp_pose_tick(&rt->pose, now_ms)) {
+        overlay_dirty = true;
+    }
+
+    if (ui_dirty && out_need_ui_refresh) *out_need_ui_refresh = true;
+    if (overlay_dirty && out_need_overlay_sync) *out_need_overlay_sync = true;
     return false;
+}
+
+static bool mod_pose_needs_fast_tick(const zvp_runtime_t *rt, uint64_t now_ms)
+{
+    (void)now_ms;
+    if (!rt->pose.initialized) return false;
+    if (__atomic_load_n(&rt->input.pose_step_delta, __ATOMIC_ACQUIRE) != 0) return true;
+    if (__atomic_load_n(&rt->input.pose_param_adjust_seq, __ATOMIC_ACQUIRE) != rt->handled_pose_param_seq) return true;
+    if (__atomic_load_n(&rt->input.pose_shutter_s1_seq, __ATOMIC_ACQUIRE) != rt->handled_pose_s1_seq) return true;
+    return zvp_pose_is_active(&rt->pose) &&
+           (rt->pose.toast_visible || rt->pose.param_faded || rt->pose.gravity_cand_exif != 0u);
 }
 
 static void mod_pose_power_quiesce(zvp_runtime_t *rt)
 {
     zvp_pose_on_power_quiesce(&rt->pose);
+    zvp_input_set_pose_runtime_flags(&rt->input, false,
+                                     rt->pose.cfg.rocker_switch != 0u,
+                                     rt->pose.cfg.param_fade != 0u);
 }
 
 static int mod_pose_reset_factory(zvp_runtime_t *rt)
 {
-    return zvp_pose_reset_factory(&rt->pose);
+    int rc = zvp_pose_reset_factory(&rt->pose);
+    zvp_input_set_pose_runtime_flags(&rt->input, false,
+                                     rt->pose.cfg.rocker_switch != 0u,
+                                     rt->pose.cfg.param_fade != 0u);
+    return rc;
 }
 
 static void mod_pose_shutdown(zvp_runtime_t *rt)
 {
     zvp_pose_shutdown(&rt->pose);
+    zvp_input_set_pose_runtime_flags(&rt->input, false, false, false);
 }
 
 static const zvp_module_t k_mod_pose = {
     .name             = "pose_guide",
     .init             = mod_pose_init,
     .tick             = mod_pose_tick,
+    .needs_fast_tick  = mod_pose_needs_fast_tick,
     .on_power_quiesce = mod_pose_power_quiesce,
     .reset_factory    = mod_pose_reset_factory,
     .shutdown         = mod_pose_shutdown,

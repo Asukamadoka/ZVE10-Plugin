@@ -449,6 +449,20 @@ typedef struct zvp_input_state {
     } extra_floats[ZVP_INPUT_MAX_EXTRA_FLOATS];
     /* 变焦拨杆触发手动 AWB 锁定的原子计数（避免占用已满的 32 位 act_mask） */
     volatile uint32_t awb_lock_toggle_seq;
+
+    /* 零浮窗姿势引导 V2：W/T 无冲突临时顺序切姿 + 调参 15% 淡出触发（零占 act_mask / Backup 槽） */
+    bool pose_active;
+    bool pose_rocker_switch_enabled;
+    bool pose_param_fade_enabled;
+    bool pose_w_down;
+    bool pose_w_owned;
+    bool pose_w_aux_owned;
+    bool pose_t_down;
+    bool pose_t_owned;
+    bool pose_t_aux_owned;
+    volatile int32_t  pose_step_delta;
+    volatile uint32_t pose_param_adjust_seq;
+    volatile uint32_t pose_shutter_s1_seq;
 } zvp_input_state_t;
 
 void zvp_input_init(zvp_input_state_t *st, uint32_t c1_keycode);
@@ -496,6 +510,10 @@ void zvp_input_update_flip(zvp_input_state_t *st, bool is_flipped);
 bool zvp_input_is_ui_rotated_180(const zvp_input_state_t *st);
 void zvp_input_set_edge_swipe_enabled(zvp_input_state_t *st, bool enable);
 void zvp_input_set_pose_edge_swipe_enabled(zvp_input_state_t *st, bool enable);
+void zvp_input_set_pose_runtime_flags(zvp_input_state_t *st,
+                                      bool active,
+                                      bool rocker_switch_enabled,
+                                      bool param_fade_enabled);
 void zvp_input_set_fn_long_mode(zvp_input_state_t *st, zvp_fn_long_mode_t mode);
 void zvp_input_set_fn_long_enabled(zvp_input_state_t *st, bool enable);
 void zvp_input_set_skip_sq_enabled(zvp_input_state_t *st, bool enable);

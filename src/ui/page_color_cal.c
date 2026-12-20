@@ -18,6 +18,9 @@ typedef enum {
 #if ZVP_FEAT_ASPECT
     ZVP_DISP_MODE_ASPECT_LIVE,
 #endif
+#if ZVP_FEAT_POSE_GUIDE
+    ZVP_DISP_MODE_POSE_SUB,
+#endif
 } zvp_disp_mode_t;
 
 typedef struct zvp_disp_ui_ctx {
@@ -201,10 +204,31 @@ static void display_enter_mode(zvp_ui_t *ui, zvp_disp_mode_t mode)
         return;
     }
 #endif
+#if ZVP_FEAT_POSE_GUIDE
+    if (mode == ZVP_DISP_MODE_POSE_SUB) {
+        sync_cal_layers_visibility(rt);
+#if ZVP_FEAT_ASPECT
+        zvp_ui_aspect_workbench_show(ui, rt, false);
+#endif
+        zvp_ui_set_workbench_active(ui, false);
+        zvp_ui_shell_set_submode(ui, true);
+        zvp_ui_set_hidden_if_changed(s_disp.bento_box, true);
+        zvp_ui_pose_subpage_show(ui, rt, true);
+        zvp_ui_refresh(ui);
+        lv_obj_t *pf = zvp_ui_pose_subpage_initial_focus();
+        if (pf) zvp_ui_set_focus_obj(ui, pf);
+        return;
+    }
+#endif
     sync_cal_layers_visibility(rt);
 #if ZVP_FEAT_ASPECT
     zvp_ui_aspect_workbench_show(ui, rt, false);
 #endif
+#if ZVP_FEAT_POSE_GUIDE
+    zvp_ui_pose_subpage_show(ui, rt, false);
+#endif
+    zvp_ui_shell_set_submode(ui, false);
+    zvp_ui_set_hidden_if_changed(s_disp.bento_box, false);
     zvp_ui_set_workbench_active(ui, false);
     zvp_ui_refresh(ui);
     lv_obj_t *back_focus = display_first_bento_card();
@@ -221,13 +245,18 @@ static void display_enter_mode(zvp_ui_t *ui, zvp_disp_mode_t mode)
         back_focus = s_disp.card_aspect;
     }
 #endif
+#if ZVP_FEAT_POSE_GUIDE
+    if (prev == ZVP_DISP_MODE_POSE_SUB && s_disp.card_pose) {
+        back_focus = s_disp.card_pose;
+    }
+#endif
     (void)prev;
     if (back_focus) {
         zvp_ui_set_focus_obj(ui, back_focus);
     }
 }
 
-#if ZVP_FEAT_COLOR_CAL || ZVP_FEAT_ASPECT
+#if ZVP_FEAT_COLOR_CAL || ZVP_FEAT_ASPECT || ZVP_FEAT_POSE_GUIDE
 static void display_exit_workbench(zvp_ui_t *ui)
 {
     display_enter_mode(ui, ZVP_DISP_MODE_BENTO);
@@ -341,8 +370,7 @@ static void on_card_pose_clicked(lv_event_t *e)
     (void)e;
     zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt) return;
-    zvp_ui_set_focus_obj(&rt->ui, s_disp.card_pose);
-    zvp_ui_pose_toggle(&rt->ui, rt, "bento_card");
+    display_enter_mode(&rt->ui, ZVP_DISP_MODE_POSE_SUB);
 }
 
 static void on_card_pose_badge_clicked(lv_event_t *e)
@@ -758,7 +786,7 @@ static void display_build(zvp_ui_t *ui, lv_obj_t *page)
         lv_label_set_long_mode(s_disp.lbl_pose_desc, LV_LABEL_LONG_WRAP);
 
         lv_obj_t *pose_go = zvp_ui_make_label(s_disp.card_pose,
-                                              ZVP_TR("主屏浮窗引导", "Live Overlay", "Nổi màn chụp", "ライブ表示ガイド", "ซ้อนบนหน้าจอ"),
+                                              ZVP_TR("设置与图库 >", "Settings & Grid >", "Cài đặt & Kho >", "設定・一覧 >", "ตั้งค่าและคลัง >"),
                                               &zvp_font_zh18, ZVP_COLOR_TEXT_DIS);
         lv_obj_set_pos(pose_go, 12, top_h - 34);
         s_disp.top_cards[s_disp.top_cnt++] = s_disp.card_pose;
@@ -902,6 +930,10 @@ static void display_build(zvp_ui_t *ui, lv_obj_t *page)
         s_disp.mon_picker_btns[i] = b;
         s_disp.mon_picker_lbls[i] = lbl;
     }
+#endif
+
+#if ZVP_FEAT_POSE_GUIDE
+    zvp_ui_pose_subpage_build(ui, page, display_exit_workbench);
 #endif
 }
 
@@ -1342,6 +1374,7 @@ static void display_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     zvp_ui_aspect_workbench_refresh(ui, rt);
 #endif
 #if ZVP_FEAT_POSE_GUIDE
+    zvp_ui_pose_subpage_refresh(ui, rt);
     zvp_ui_pose_bars_refresh(ui, rt);
 #endif
 }
@@ -1374,6 +1407,11 @@ static lv_obj_t *display_initial_focus(void)
 #if ZVP_FEAT_ASPECT
     if (s_disp.mode == ZVP_DISP_MODE_ASPECT_LIVE) {
         return zvp_ui_aspect_workbench_initial_focus();
+    }
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+    if (s_disp.mode == ZVP_DISP_MODE_POSE_SUB) {
+        return zvp_ui_pose_subpage_initial_focus();
     }
 #endif
     return display_first_bento_card();
@@ -1668,6 +1706,11 @@ static bool display_handle_modal_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t a
         return zvp_ui_aspect_workbench_on_key(ui, rt, act_mask);
     }
 #endif
+#if ZVP_FEAT_POSE_GUIDE
+    if (s_disp.mode == ZVP_DISP_MODE_POSE_SUB) {
+        return zvp_ui_pose_subpage_on_key(ui, rt, act_mask);
+    }
+#endif
     (void)ui;
     (void)rt;
     (void)act_mask;
@@ -1697,7 +1740,7 @@ static void display_trigger_card(zvp_ui_t *ui, zvp_runtime_t *rt, lv_obj_t *card
 #endif
 #if ZVP_FEAT_POSE_GUIDE
     if (card == s_disp.card_pose) {
-        zvp_ui_pose_toggle(ui, rt, "bento_key");
+        display_enter_mode(ui, ZVP_DISP_MODE_POSE_SUB);
         return;
     }
 #endif

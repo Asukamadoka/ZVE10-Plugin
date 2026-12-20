@@ -298,6 +298,12 @@ void      zvp_ui_dexp_reset_state(void);
 
 #if ZVP_FEAT_POSE_GUIDE
 void      zvp_ui_pose_overlay_build(zvp_ui_t *ui, lv_obj_t *scr);
+void      zvp_ui_pose_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
+                                    void (*on_back)(zvp_ui_t *ui));
+void      zvp_ui_pose_subpage_show(zvp_ui_t *ui, zvp_runtime_t *rt, bool show);
+void      zvp_ui_pose_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt);
+bool      zvp_ui_pose_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask);
+lv_obj_t *zvp_ui_pose_subpage_initial_focus(void);
 void      zvp_ui_pose_bars_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt);
 void      zvp_ui_pose_toggle(zvp_ui_t *ui, zvp_runtime_t *rt, const char *src);
 bool      zvp_ui_pose_overlay_should_show(const zvp_ui_t *ui, const zvp_runtime_t *rt);

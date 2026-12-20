@@ -15,6 +15,9 @@ void zvp_input_init(zvp_input_state_t *st, uint32_t c1_keycode)
     st->palette_active = false;
     st->edge_swipe_enabled = true;
     st->pose_edge_swipe_enabled = true;
+    st->pose_active = false;
+    st->pose_rocker_switch_enabled = true;
+    st->pose_param_fade_enabled = true;
 #if ZVP_FEAT_PALETTE
     st->fn_long_mode = ZVP_FN_LONG_PALETTE;
     st->fn_long_enabled = true;
@@ -555,6 +558,19 @@ void zvp_input_set_pose_edge_swipe_enabled(zvp_input_state_t *st, bool enable)
     }
 }
 
+void zvp_input_set_pose_runtime_flags(zvp_input_state_t *st,
+                                      bool active,
+                                      bool rocker_switch_enabled,
+                                      bool param_fade_enabled)
+{
+    if (!st) {
+        return;
+    }
+    st->pose_active = active;
+    st->pose_rocker_switch_enabled = rocker_switch_enabled;
+    st->pose_param_fade_enabled = param_fade_enabled;
+}
+
 void zvp_input_set_fn_long_mode(zvp_input_state_t *st, zvp_fn_long_mode_t mode)
 {
     if (!st) {
@@ -949,6 +965,59 @@ static uint32_t process_mode_dial_overlay_key(zvp_input_state_t *st, uint32_t ke
 }
 #endif /* ZVP_FEAT_ZOOM_LEVER */
 
+#if ZVP_FEAT_POSE_GUIDE
+/* 姿势引导激活态下 W/T 变焦拨杆无冲突临时接管（选项A：W=上一条, T=下一条）。
+ * 按下时锁存所有权，确保同一侧主包/+4辅包的松开成对吃尽，关闭线稿瞬间毫秒归还原 W/T 功能。 */
+static bool process_pose_rocker_key(zvp_input_state_t *st,
+                                    bool is_w,
+                                    bool is_aux,
+                                    bool is_press)
+{
+    bool *p_down      = is_w ? &st->pose_w_down      : &st->pose_t_down;
+    bool *p_owned     = is_w ? &st->pose_w_owned     : &st->pose_t_owned;
+    bool *p_aux_owned = is_w ? &st->pose_w_aux_owned : &st->pose_t_aux_owned;
+    bool takeover = st->pose_active && st->pose_rocker_switch_enabled &&
+                    !st->menu_visible && !st->lut_drawer_open &&
+                    !st->playback_active && !st->native_ui_open &&
+                    !st->mode_dial_visible && !st->mode_dial_applying;
+    if (is_aux) {
+        if (is_press) {
+            *p_aux_owned = *p_down ? *p_owned : takeover;
+            return *p_aux_owned;
+        }
+        bool was = *p_aux_owned;
+        *p_aux_owned = false;
+        return was;
+    }
+    if (is_press) {
+        if (!*p_down) {
+            *p_down = true;
+            *p_owned = takeover;
+            if (*p_owned) {
+                *p_aux_owned = true;
+                __atomic_add_fetch(&st->pose_step_delta, is_w ? -1 : 1, __ATOMIC_RELEASE);
+                return true;
+            }
+            return false;
+        }
+        return *p_owned;
+    }
+    bool was = *p_owned;
+    *p_down = false;
+    *p_owned = false;
+    return was;
+}
+
+static bool is_pose_param_adjust_keycode(uint32_t keycode)
+{
+    return keycode == ZVP_KEY_UP || keycode == ZVP_KEY_DOWN ||
+           keycode == ZVP_KEY_LEFT || keycode == ZVP_KEY_RIGHT ||
+           keycode == ZVP_KEY_ISO || keycode == ZVP_KEY_EXP_COMP ||
+           keycode == ZVP_KEY_WB || keycode == ZVP_KEY_DRIVE ||
+           keycode == ZVP_KEY_DISP || keycode == ZVP_KEY_AF_MF;
+}
+#endif
+
 uint32_t zvp_input_process_key(zvp_input_state_t *st,
                                uint32_t keycode,
                                bool is_press,
@@ -1165,6 +1234,17 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
     }
 #endif
 
+#if ZVP_FEAT_POSE_GUIDE
+    /* 姿势线稿激活态且开启「拨杆切姿」时，W/T 临时优先切上一条/下一条，不改任何原自定义配置 */
+    if (zvp_input_is_zoom_keycode(keycode)) {
+        bool is_w = keycode == ZVP_KEY_ZOOM_W || keycode == ZVP_KEY_ZOOM_W_AUX;
+        bool is_aux = keycode == ZVP_KEY_ZOOM_W_AUX || keycode == ZVP_KEY_ZOOM_T_AUX;
+        if (process_pose_rocker_key(st, is_w, is_aux, is_press)) {
+            return ZVP_ACT_CONSUME_SYS;
+        }
+    }
+#endif
+
 #if ZVP_FEAT_ZOOM_LEVER
     if (zvp_input_is_zoom_keycode(keycode)) {
         bool is_w = keycode == ZVP_KEY_ZOOM_W || keycode == ZVP_KEY_ZOOM_W_AUX;
@@ -1188,6 +1268,18 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
 
     /* 菜单关闭状态下，除拨盘浮层接管的确认/取消键外，所有方向键/确认键全部放行给相机 */
     if (!ui_active) {
+#if ZVP_FEAT_POSE_GUIDE
+        if (is_press && st->pose_active) {
+            if (keycode == 0x15010020u || keycode == 0x15010230u) {
+                /* S1 半按快门：立即解除调参淡出，100% 透传快门 */
+                __atomic_add_fetch(&st->pose_shutter_s1_seq, 1u, __ATOMIC_RELEASE);
+            } else if (st->pose_param_fade_enabled &&
+                       !st->playback_active && !st->native_ui_open && !st->mode_dial_visible &&
+                       is_pose_param_adjust_keycode(keycode)) {
+                __atomic_add_fetch(&st->pose_param_adjust_seq, 1u, __ATOMIC_RELEASE);
+            }
+        }
+#endif
 #if ZVP_FEAT_ZOOM_LEVER
         return process_mode_dial_overlay_key(st, keycode, is_press);
 #else
@@ -1326,7 +1418,16 @@ uint32_t zvp_input_process_dial(zvp_input_state_t *st,
                                 uint32_t keycode,
                                 int32_t delta)
 {
-    if (!st || (!st->menu_visible && !st->lut_drawer_open) || !zvp_input_is_dial_keycode(keycode)) {
+    if (!st || !zvp_input_is_dial_keycode(keycode)) {
+        return ZVP_ACT_NONE;
+    }
+    if (!st->menu_visible && !st->lut_drawer_open) {
+#if ZVP_FEAT_POSE_GUIDE
+        if (delta != 0 && st->pose_active && st->pose_param_fade_enabled &&
+            !st->playback_active && !st->native_ui_open && !st->mode_dial_visible) {
+            __atomic_add_fetch(&st->pose_param_adjust_seq, 1u, __ATOMIC_RELEASE);
+        }
+#endif
         return ZVP_ACT_NONE;
     }
     if (delta > 0) {

@@ -355,11 +355,11 @@ void zvp_ui_fbrk_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
             col = ZVP_COLOR_FOCUS_AMBER;
         } else {
             snprintf(sb, sizeof(sb), "%s",
-                     ZVP_TR("选择 A/B/C 滤镜槽位，点击「开启武装」后按物理快门",
-                            "Pick slots A/B/C, tap Arm, then press physical shutter",
-                            "Chọn khe A/B/C, bật rồi bấm màn trập vật lý",
-                            "A/B/Cを選び「待機開始」後にシャッターを押す",
-                            "เลือกช่อง A/B/C กดเปิด แล้วกดชัตเตอร์"));
+                     ZVP_TR("选择 A/B/C 滤镜槽位，点击「立即启动」后按物理快门",
+                            "Pick slots A/B/C, tap Start, then press physical shutter",
+                            "Chọn khe A/B/C, bấm Bắt đầu rồi bấm màn trập vật lý",
+                            "A/B/Cを選び「開始」後にシャッターを押す",
+                            "เลือกช่อง A/B/C กดเริ่ม แล้วกดชัตเตอร์"));
         }
         zvp_ui_set_label_if_changed(s_fbrk.lbl_status, sb);
         lv_obj_set_style_text_color(s_fbrk.lbl_status, col, 0);
@@ -389,7 +389,7 @@ void zvp_ui_fbrk_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         lv_obj_set_style_text_color(s_fbrk.rows[4].lbl_val, ZVP_COLOR_DANGER_RED, 0);
     } else {
         zvp_ui_set_label_if_changed(s_fbrk.rows[4].lbl_val,
-                                    ZVP_TR("开启武装 >", "Arm >", "Bật >", "待機開始 >", "เปิดใช้งาน >"));
+                                    ZVP_TR("立即启动 >", "Start >", "Bắt đầu >", "開始 >", "เริ่ม >"));
         lv_obj_set_style_text_color(s_fbrk.rows[4].lbl_val,
                                     fb_running ? ZVP_COLOR_TEXT_DIS : ZVP_COLOR_EDIT_GREEN, 0);
     }

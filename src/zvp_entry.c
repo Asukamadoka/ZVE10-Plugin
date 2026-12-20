@@ -818,7 +818,11 @@ void zvp_runtime_save_prefs(void)
     cfg.dexp_reserved[0] = 0u;
 #endif
 #if ZVP_FEAT_POSE_GUIDE
-    /* 仅持久化外观参数与选中索引；开启开关绝不跨开机持久化 */
+    /* 仅持久化外观与操作选项；开启开关绝不跨开机持久化。
+     * pose_reserved[1] V2 编码 (bit7=0x80 魔数):
+     *   bits 0..2: rot_mode (0=自动, 1..4=0/90/180/270)
+     *   bit  3   : rocker_switch 关闭标志 (0=开, 1=关)
+     *   bit  4   : param_fade 关闭标志 (0=开, 1=关) */
     cfg.pose_color = g_rt.pose.cfg.color;
     cfg.pose_alpha = g_rt.pose.cfg.alpha;
     cfg.pose_mirror = g_rt.pose.cfg.mirror;
@@ -826,7 +830,10 @@ void zvp_runtime_save_prefs(void)
     cfg.pose_outline = g_rt.pose.cfg.outline;
     cfg.pose_sel_idx = g_rt.pose.cfg.sel_idx;
     cfg.pose_reserved[0] = g_rt.input.pose_edge_swipe_enabled ? 0u : 1u;
-    cfg.pose_reserved[1] = 0u;
+    cfg.pose_reserved[1] = (uint8_t)(0x80u |
+                                     (g_rt.pose.cfg.rot_mode & 0x07u) |
+                                     (g_rt.pose.cfg.rocker_switch ? 0u : 0x08u) |
+                                     (g_rt.pose.cfg.param_fade ? 0u : 0x10u));
 #endif
 #if ZVP_ENABLE_RAW14_PATCH
     cfg.raw14_mech_single    = g_rt.raw14.mech_single ? 1u : 0u;
@@ -1533,10 +1540,21 @@ static void load_prefs_and_apply(void)
         pcfg.portrait = cfg.pose_portrait;
         pcfg.outline = cfg.pose_outline;
         pcfg.sel_idx = cfg.pose_sel_idx;
+        if ((cfg.pose_reserved[1] & 0x80u) != 0u) {
+            pcfg.rot_mode      = (uint8_t)(cfg.pose_reserved[1] & 0x07u);
+            pcfg.rocker_switch = ((cfg.pose_reserved[1] & 0x08u) == 0u) ? 1u : 0u;
+            pcfg.param_fade    = ((cfg.pose_reserved[1] & 0x10u) == 0u) ? 1u : 0u;
+        }
         zvp_pose_set_config(&g_rt.pose, &pcfg);
         zvp_input_set_pose_edge_swipe_enabled(&g_rt.input, cfg.pose_reserved[0] == 0u);
+        zvp_input_set_pose_runtime_flags(&g_rt.input, false,
+                                         g_rt.pose.cfg.rocker_switch != 0u,
+                                         g_rt.pose.cfg.param_fade != 0u);
     } else {
         zvp_input_set_pose_edge_swipe_enabled(&g_rt.input, true);
+        zvp_input_set_pose_runtime_flags(&g_rt.input, false,
+                                         g_rt.pose.cfg.rocker_switch != 0u,
+                                         g_rt.pose.cfg.param_fade != 0u);
     }
 #endif
 #if ZVP_ENABLE_RAW14_PATCH
@@ -2148,8 +2166,12 @@ void zvp_runtime_handle_action_mask(uint32_t act_mask)
         zvp_ui_pose_toggle(&g_rt.ui, &g_rt, "right_edge");
     }
     if (act_mask & ZVP_ACT_CYCLE_POSE_GUIDE) {
-        int p_rc = zvp_pose_lever_trigger(&g_rt.pose);
+        bool was_act = zvp_pose_is_active(&g_rt.pose);
+        int p_rc = was_act ? zvp_pose_cycle_item(&g_rt.pose, 1)
+                           : zvp_pose_set_enabled(&g_rt.pose, true);
         if (p_rc == 0) {
+            (void)zvp_pose_clear_param_fade(&g_rt.pose);
+            zvp_pose_show_toast(&g_rt.pose, zvp_monotonic_ms());
             zvp_runtime_save_prefs();
         }
         zvp_logf("[pose] lever trigger -> active=%d idx=%u rc=%d err=%s",
@@ -2612,7 +2634,13 @@ static void runtime_on_animate_at(uint64_t now)
     }
 
     static uint64_t s_last_view_poll_ms = 0u;
-    if (g_rt.aspect.enabled &&
+    bool need_view_poll = g_rt.aspect.enabled;
+#if ZVP_FEAT_POSE_GUIDE
+    if (zvp_pose_is_active(&g_rt.pose)) {
+        need_view_poll = true;
+    }
+#endif
+    if (need_view_poll &&
         (s_last_view_poll_ms == 0u || (now - s_last_view_poll_ms) >= 80u)) {
         s_last_view_poll_ms = now;
         extern void zvp_aspect_poll_native_view_state(bool *out_changed);
@@ -2694,16 +2722,20 @@ static void runtime_on_animate_at(uint64_t now)
     if (flip_pending && g_rt.ui.built) {
         zvp_ui_refresh(&g_rt.ui);
         bool asp_disp = false;
+        bool pose_disp = false;
 #if ZVP_FEAT_ASPECT
         asp_disp = zvp_aspect_should_display(&g_rt.aspect, g_rt.input.menu_visible);
 #endif
-        if ((zvp_input_has_active_overlay(&g_rt.input) || asp_disp) &&
+#if ZVP_FEAT_POSE_GUIDE
+        pose_disp = zvp_ui_pose_overlay_should_show(&g_rt.ui, &g_rt);
+#endif
+        if ((zvp_input_has_active_overlay(&g_rt.input) || asp_disp || pose_disp) &&
             g_rt.ui.scr) {
             lv_obj_invalidate(g_rt.ui.scr);
         }
     }
 
-    /* 4. 仅在 UI 主线程执行 LVGL 刷新与 Sprite 提交（菜单 / 悬浮窗 / 纵横比遮罩） */
+    /* 4. 仅在 UI 主线程执行 LVGL 刷新与 Sprite 提交（菜单 / 悬浮窗 / 纵横比遮罩 / 零浮窗姿势线稿） */
 #if ZVP_FEAT_SAFETY_SHUTTER
     bool safety_toast_active = (!g_rt.input.menu_visible && g_rt.safety_toast_until_ms != 0u);
 #else
@@ -2713,6 +2745,11 @@ static void runtime_on_animate_at(uint64_t now)
     bool pbf_active = zvp_pb_focus_is_active();
 #else
     bool pbf_active = false;
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+    bool pose_overlay_active = zvp_ui_pose_overlay_should_show(&g_rt.ui, &g_rt);
+#else
+    bool pose_overlay_active = false;
 #endif
     bool overlay_active = zvp_input_has_active_overlay(&g_rt.input) || safety_toast_active ||
                           pbf_active;
@@ -2726,7 +2763,7 @@ static void runtime_on_animate_at(uint64_t now)
     bool awbl_overlay_active = false;
 #endif
     bool status_overlay_active = temp_overlay_active || awbl_overlay_active;
-    bool any_display_active = overlay_active || status_overlay_active;
+    bool any_display_active = overlay_active || status_overlay_active || pose_overlay_active;
 #if ZVP_FEAT_ASPECT
     bool aspect_active = zvp_aspect_should_display(&g_rt.aspect, g_rt.input.menu_visible);
 #else
@@ -2737,8 +2774,8 @@ static void runtime_on_animate_at(uint64_t now)
     if ((any_display_active || aspect_active || status_redraw_pending) && g_rt.lvgl.initialized) {
         static uint64_t s_last_static_lvgl_ms = 0u;
         /* 仅状态浮窗显示时不做周期渲染：数值/状态不变就不跑 LVGL，避免 10Hz 空转 */
-        bool status_only = status_overlay_active && !overlay_active && !aspect_active;
-        bool run_lvgl = overlay_active || status_redraw_pending ||
+        bool status_only = status_overlay_active && !overlay_active && !aspect_active && !pose_overlay_active;
+        bool run_lvgl = overlay_active || status_redraw_pending || mod_overlay_sync ||
                         aspect_need_sync || flip_pending || drained_touch || had_key_nav ||
                         (!status_only && (s_last_static_lvgl_ms == 0u ||
                                           (now - s_last_static_lvgl_ms) >= 100u));
@@ -2751,8 +2788,9 @@ static void runtime_on_animate_at(uint64_t now)
             uint64_t lv_t0 = pal_drag ? zvp_monotonic_ms() : 0u;
 #endif
             zvp_lvgl_port_render(&g_rt.lvgl);
-            if ((drained_touch || had_key_nav || status_redraw_pending) && g_rt.lvgl.disp) {
-                /* 触摸/按键/状态浮窗变化后当帧立即同步提交，不等待刷新定时器对齐 */
+            if ((drained_touch || had_key_nav || status_redraw_pending ||
+                 mod_overlay_sync || aspect_need_sync || flip_pending) && g_rt.lvgl.disp) {
+                /* 触摸/按键/状态浮窗/姿势切姿淡出变化后当帧立即同步提交，不等待刷新定时器对齐 */
                 lv_refr_now(g_rt.lvgl.disp);
             }
             if (status_redraw_pending) {
@@ -3416,9 +3454,14 @@ static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev, bool nati
             zvp_zoom_func_t zf = (keycode == ZVP_KEY_ZOOM_W || keycode == ZVP_KEY_ZOOM_W_AUX)
                                      ? g_rt.input.zoom_w_func
                                      : g_rt.input.zoom_t_func;
-            if (zf != ZVP_ZOOM_FUNC_STOCK && zf != ZVP_ZOOM_FUNC_DISABLE) {
+#if ZVP_FEAT_POSE_GUIDE
+            bool pose_want_lever = g_rt.input.pose_active && g_rt.input.pose_rocker_switch_enabled;
+#else
+            bool pose_want_lever = false;
+#endif
+            if (pose_want_lever || (zf != ZVP_ZOOM_FUNC_STOCK && zf != ZVP_ZOOM_FUNC_DISABLE)) {
                 g_rt.input.playback_active = is_playback_open_fast();
-                if (zf == ZVP_ZOOM_FUNC_LUT_DRAWER) {
+                if (pose_want_lever || zf == ZVP_ZOOM_FUNC_LUT_DRAWER) {
                     g_rt.input.native_ui_open = is_native_ui_open_fast();
 #if ZVP_FEAT_PALETTE
                     g_rt.input.palette_active = g_rt.palette.enabled;

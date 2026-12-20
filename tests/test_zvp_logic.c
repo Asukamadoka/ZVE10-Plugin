@@ -10608,6 +10608,131 @@ static void test_pose_sd_bundle_ram_cache_zero_io(void)
     g_pose_watch_ctx = NULL;
     printf("  [PASS] pose_sd_bundle_ram_cache_zero_io\n");
 }
+
+static uint8_t g_pose_ori_mock = 1u;
+static uint8_t pose_test_read_ori(void) { return g_pose_ori_mock; }
+
+static void test_pose_v2_gravity_rocker_and_fade(void)
+{
+    /* 1. 有效旋转映射：横版原图 vs PORTRAIT_SRC 预旋竖版包 × EXIF 1/6/8 + 手动锁角 */
+    assert(zvp_pose_effective_rotation(ZVP_POSE_ROT_AUTO, 1u, 0u, 0u) == 0u);
+    assert(zvp_pose_effective_rotation(ZVP_POSE_ROT_AUTO, 6u, 0u, 0u) == 3u);
+    assert(zvp_pose_effective_rotation(ZVP_POSE_ROT_AUTO, 8u, 0u, 0u) == 1u);
+    assert(zvp_pose_effective_rotation(ZVP_POSE_ROT_AUTO, 1u, ZVP_POSE_FLAG_PORTRAIT_SRC, 0u) == 1u);
+    assert(zvp_pose_effective_rotation(ZVP_POSE_ROT_AUTO, 6u, ZVP_POSE_FLAG_PORTRAIT_SRC, 0u) == 2u);
+    assert(zvp_pose_effective_rotation(ZVP_POSE_ROT_AUTO, 8u, ZVP_POSE_FLAG_PORTRAIT_SRC, 0u) == 0u);
+    assert(zvp_pose_effective_rotation(ZVP_POSE_ROT_0,   6u, 0u, 0u) == 0u);
+    assert(zvp_pose_effective_rotation(ZVP_POSE_ROT_90,  1u, 0u, 0u) == 1u);
+    assert(zvp_pose_effective_rotation(ZVP_POSE_ROT_180, 8u, 0u, 0u) == 2u);
+    assert(zvp_pose_effective_rotation(ZVP_POSE_ROT_270, 1u, 0u, 0u) == 3u);
+
+    /* 2. 300ms 防抖 + 死区锁角 + 选项 A 顺序遍历 + 1.8s 调参淡出 + 1.2s 胶囊 */
+    size_t blen = 0u;
+    uint8_t *bundle = pose_build_multi_angle_bundle(&blen);
+    assert(bundle && blen > 0u);
+
+    zvp_pose_platform_ops_t pops;
+    memset(&pops, 0, sizeof(pops));
+    pops.read_orientation_exif = pose_test_read_ori;
+    pops.alloc = pose_test_alloc;
+    pops.free = pose_test_free;
+    g_pose_alloc_cnt = 0;
+    g_pose_free_cnt = 0;
+    g_pose_ori_mock = 8u;
+
+    zvp_pose_ctx_t ctx;
+    assert(zvp_pose_init(&ctx, &pops) == 0);
+    assert(ctx.cfg.rot_mode == ZVP_POSE_ROT_AUTO);
+    assert(ctx.cfg.rocker_switch == 1u && ctx.cfg.param_fade == 1u);
+    assert(zvp_pose_load_bundle_bytes(&ctx, "V2Pack", bundle, blen) == 0);
+    assert(ctx.item_count == 8u);
+
+    /* 开启瞬间自动读取当前 EXIF=8 */
+    assert(zvp_pose_set_enabled(&ctx, true) == 0);
+    assert(ctx.gravity_exif == 8u);
+    uint32_t gen0 = ctx.render_generation;
+
+    /* 晃动 <300ms 不切换；遇到死区 0 清除候选并锁在 8 */
+    assert(!zvp_pose_feed_orientation(&ctx, 6u, 1000u));
+    assert(!zvp_pose_feed_orientation(&ctx, 6u, 1250u));
+    assert(!zvp_pose_feed_orientation(&ctx, 0u, 1280u));
+    assert(ctx.gravity_exif == 8u && ctx.gravity_cand_exif == 0u);
+    assert(ctx.render_generation == gen0);
+
+    /* 稳定保持 >=300ms 后触发重绘切换至 EXIF=6 */
+    assert(!zvp_pose_feed_orientation(&ctx, 6u, 2000u));
+    assert(!zvp_pose_feed_orientation(&ctx, 6u, 2200u));
+    assert(zvp_pose_feed_orientation(&ctx, 6u, 2300u));
+    assert(ctx.gravity_exif == 6u);
+    assert(ctx.render_generation == gen0 + 1u);
+
+    /* 选项 A 顺序遍历：逐条前进/后退循环覆盖全部 8 条 */
+    assert(ctx.cfg.sel_idx == 0u);
+    assert(zvp_pose_cycle_item(&ctx, 1) == 0 && ctx.cfg.sel_idx == 1u);
+    assert(zvp_pose_cycle_item(&ctx, 1) == 0 && ctx.cfg.sel_idx == 2u);
+    assert(zvp_pose_cycle_item(&ctx, -1) == 0 && ctx.cfg.sel_idx == 1u);
+    assert(zvp_pose_cycle_item(&ctx, -2) == 0 && ctx.cfg.sel_idx == 7u);
+
+    /* 调参淡出 1.8s 到期与 S1 即时恢复 + 1.2s 胶囊到期 */
+    assert(zvp_pose_notify_param_adjust(&ctx, 3000u));
+    assert(ctx.param_faded);
+    assert(!zvp_pose_notify_param_adjust(&ctx, 3500u)); /* 续期至 5300ms */
+    zvp_pose_show_toast(&ctx, 3500u);                  /* 胶囊到期 4700ms */
+    assert(ctx.toast_visible);
+    g_pose_ori_mock = 6u;
+    assert(!zvp_pose_tick(&ctx, 4600u));
+    assert(ctx.toast_visible && ctx.param_faded);
+    assert(zvp_pose_tick(&ctx, 4700u));
+    assert(!ctx.toast_visible && ctx.param_faded);
+    assert(zvp_pose_tick(&ctx, 5300u));
+    assert(!ctx.param_faded);
+
+    /* 手动锁角时忽略重力变化 */
+    assert(zvp_pose_cycle_rot_mode(&ctx, 1) == 0);
+    assert(ctx.cfg.rot_mode == ZVP_POSE_ROT_0);
+    uint32_t gen_m = ctx.render_generation;
+    assert(!zvp_pose_feed_orientation(&ctx, 1u, 6000u));
+    assert(!zvp_pose_feed_orientation(&ctx, 1u, 6500u));
+    assert(ctx.render_generation == gen_m);
+
+    /* 3. 输入钩子：W/T 无冲突临时接管 + 毫秒归还原功能 + 调参淡出/S1 直通 */
+    zvp_input_state_t st;
+    zvp_input_init(&st, ZVP_KEY_C1_DEFAULT);
+    zvp_input_set_zoom_map(&st, ZVP_ZOOM_FUNC_AWB_LOCK, ZVP_ZOOM_FUNC_AEL);
+    zvp_input_set_pose_runtime_flags(&st, true, true, true);
+
+    /* 线稿开启：W=-1, T=+1 且吃尽主包与 +4 辅包，绝不触发原 AWB_LOCK / AEL */
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 100u) == ZVP_ACT_CONSUME_SYS);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W_AUX, true, 102u) == ZVP_ACT_CONSUME_SYS);
+    assert(st.pose_step_delta == -1 && st.awb_lock_toggle_seq == 0u);
+    /* 按住期间若外部关掉线稿，松手和辅包松手仍必须配对吃掉防半包泄漏 */
+    zvp_input_set_pose_runtime_flags(&st, false, true, true);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 150u) == ZVP_ACT_CONSUME_SYS);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W_AUX, false, 152u) == ZVP_ACT_CONSUME_SYS);
+    assert(st.awb_lock_toggle_seq == 0u);
+
+    /* 线稿关闭后的下一次按下：毫秒归还原 W/T 自定义功能 */
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 200u) == ZVP_ACT_CONSUME_SYS);
+    assert(st.awb_lock_toggle_seq == 1u);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 230u) == ZVP_ACT_CONSUME_SYS);
+
+    /* 线稿开启 + 纯净态：转拨轮与按 ISO 触发淡出信号且透传，S1 触发立即恢复且透传 */
+    zvp_input_set_pose_runtime_flags(&st, true, true, true);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T, true, 300u) == ZVP_ACT_CONSUME_SYS);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T, false, 320u) == ZVP_ACT_CONSUME_SYS);
+    assert(st.pose_step_delta == 0);
+    assert(zvp_input_process_dial(&st, ZVP_KEY_DIAL_TOP, 1) == ZVP_ACT_NONE);
+    assert(st.pose_param_adjust_seq == 1u);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ISO, true, 350u) == ZVP_ACT_NONE);
+    assert(st.pose_param_adjust_seq == 2u);
+    assert(zvp_input_process_key(&st, 0x15010020u, true, 360u) == ZVP_ACT_NONE);
+    assert(st.pose_shutter_s1_seq == 1u);
+
+    zvp_pose_shutdown(&ctx);
+    assert(g_pose_alloc_cnt == g_pose_free_cnt);
+    free(bundle);
+    printf("  [PASS] pose_v2_gravity_rocker_and_fade\n");
+}
 #endif /* ZVP_FEAT_POSE_GUIDE */
 
 #if ZVP_FEAT_FILTER_LOG
@@ -11603,6 +11728,7 @@ int main(void)
     test_pose_memory_lifecycle_mutex_and_zoom_lever();
     test_pose_multi_angle_groups();
     test_pose_sd_bundle_ram_cache_zero_io();
+    test_pose_v2_gravity_rocker_and_fade();
 #endif
 #if ZVP_FEAT_FILTER_LOG
     test_filter_log_pipeline();

@@ -32,7 +32,7 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 | Area | Feature | Status | Summary |
 | :---: | :--- | :---: | :--- |
 | **Overlay** | **Swipe-Right Filter Drawer** | ✅ | Dual card-free built-in 56-look film packs (V2 & V1), 9-axis live tuning, SD `.zplook` hot-import & [ZVP-Share Hub](https://nolan2628.github.io/ZVP-Share/) |
-| **Display** | **Portrait Pose Line-Art Guide** | ✅ | Right-edge swipe live overlay centered in 16:9 above the stock bar, `.zppose` pack switcher, 5-angle cycling, `2×3` thumbnail picker, mirror, 4-way rotate & [ZVP-Share Poses](https://nolan2628.github.io/ZVP-Share/) |
+| **Display** | **Portrait Pose Line-Art Guide** | ✅ | Zero-overlay clean live-view guide (centered in 16:9 above the stock bar, full shutter/touch pass-through); dedicated C1 setup page with `.zppose` packs, `2×3` gallery, 5 angles, mirror & Start button; supports auto gravity rotation, temporary W/T rocker cycling (1.2s top pill toast) & 15% auto-fade while adjusting params (instant restore on S1 half-press), plus [ZVP-Share Poses](https://nolan2628.github.io/ZVP-Share/) |
 | **Display** | **LCD Calibration / Aspect Mask** | ✅ | Rear-LCD-only transparent calibration workbench (zero effect on recorded files); 12 aspect masks & rule-of-thirds guides |
 | **Display** | **Monitor LUT / Color Pad / AF Box** | ✅ | Log/HLG Monitor LUT restore, long-press `Fn` 2D Color/WB pad baked SOOC, and single-photo playback focus box |
 | **Image** | **4.9K Oversampling & Full-FOV Binning** | ✅ | 4.9K oversampling (1080p `8/10-bit 4:2:2`, 4K 150M) and 1080p `3×3` hardware full-FOV binning for reduced rolling shutter, RAM-only |
@@ -76,7 +76,7 @@ The Agent automatically fetches the matching **`full`** or **`lite`** release bi
 | :--- | :--- | :--- |
 | **Press `C1`** | Toggle plugin main menu | Switchable to Hold >=500ms under **Control** |
 | **Swipe right from left edge** | Open **Filter Drawer** | Non-blocking shutter; toggleable under **Control** |
-| **Swipe left from right edge** | Toggle **Pose Guide Overlay** | Fits 16:9 above stock bar; toggleable under **Control** |
+| **Swipe left from right edge** | Toggle **Pose Guide Overlay** | Clean zero-HUD live-view overlay; temporary W/T rocker cycling when active; toggleable under **Control** |
 | **Hold `Fn` (>=500ms)** | Toggle **2D Color / WB Pad** | Baked into SOOC shots; toggleable under **Control** |
 | **Zoom Lever / Hold Center** | **Virtual Mode Dial** & 25 actions | Independently mappable to W / T under **Control** (incl. manual AWB Lock) |
 

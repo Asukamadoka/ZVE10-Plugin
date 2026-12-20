@@ -495,6 +495,8 @@ typedef struct zvp_runtime {
 #endif
 #if ZVP_FEAT_POSE_GUIDE
     zvp_pose_ctx_t pose;
+    uint32_t       handled_pose_param_seq;
+    uint32_t       handled_pose_s1_seq;
 #endif
 #if ZVP_FEAT_LUT
     zvp_lut_ctx_t lut;
@@ -582,6 +584,7 @@ void zvp_ui_show_safety_toast(zvp_ui_t *ui, const zvp_runtime_t *rt);
 #endif
 #if ZVP_FEAT_POSE_GUIDE
 void zvp_ui_pose_toggle(zvp_ui_t *ui, zvp_runtime_t *rt, const char *src);
+bool zvp_ui_pose_overlay_should_show(const zvp_ui_t *ui, const zvp_runtime_t *rt);
 #endif
 zvp_runtime_t *zvp_runtime_get(void);
 bool zvp_runtime_is_bypassed(void);
