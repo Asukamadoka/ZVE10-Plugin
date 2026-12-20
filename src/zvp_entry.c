@@ -172,6 +172,15 @@ static const zvp_boot_guard_ops_t s_bg_ops = {
 #ifndef ZVP_LUT_CFG_PATH
 #define ZVP_LUT_CFG_PATH "/setting/zvp/zvp_color.cfg"
 #endif
+#ifndef ZVP_FLOG_CFG_PATH
+#define ZVP_FLOG_CFG_PATH "/setting/zvp/zvp_filter_log.cfg"
+#endif
+#ifndef ZVP_RECLOCK_CFG_PATH
+#define ZVP_RECLOCK_CFG_PATH "/setting/zvp/zvp_rec_lock.cfg"
+#endif
+#ifndef ZVP_SHARE_INI_PATH
+#define ZVP_SHARE_INI_PATH "/setting/zvc/share.ini"
+#endif
 
 typedef struct zvp_prefs_disk_v1 {
     uint32_t magic;
@@ -741,7 +750,7 @@ void zvp_runtime_save_prefs(void)
 #if ZVP_FEAT_LUT
     cfg.pb_reserved[0] = g_rt.input.edge_swipe_enabled ? 0u : 1u;
 #endif
-#if ZVP_FEAT_PALETTE
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
     cfg.pb_reserved[1] = (g_rt.input.fn_long_mode == ZVP_FN_LONG_LUT)     ? 2u :
                          (g_rt.input.fn_long_mode == ZVP_FN_LONG_PALETTE) ? 0u : 1u;
 #endif
@@ -1334,7 +1343,7 @@ static void load_prefs_and_apply(void)
     }
 
     if (cfg.wifi5g_enabled) {
-        (void)zvp_wifi5g_set_enabled(&g_rt.wifi, true);
+        zvp_wifi5g_set_armed(&g_rt.wifi, true);
     }
 #endif
 
@@ -1356,7 +1365,7 @@ static void load_prefs_and_apply(void)
 #endif
     if (cfg.version >= ZVP_PREFS_VERSION_V12) {
         zvp_input_set_edge_swipe_enabled(&g_rt.input, cfg.pb_reserved[0] == 0u);
-#if ZVP_FEAT_PALETTE
+#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
         zvp_fn_long_mode_t fnm = (cfg.pb_reserved[1] == 2u) ? ZVP_FN_LONG_LUT :
                                  (cfg.pb_reserved[1] == 0u) ? ZVP_FN_LONG_PALETTE :
                                                               ZVP_FN_LONG_OFF;
@@ -1739,19 +1748,33 @@ static void rollback_state_on_gate_block(zvp_gate_status_t st,
     } else if (st == ZVP_GATE_DISABLED_KILL_FILE) {
         zvp_runtime_reset_prefs();
         (void)unlink(ZVP_CAL_CFG_PATH);
+        (void)unlink(ZVP_CAL_CFG_PATH ".tmp");
         (void)unlink(ZVP_LUT_CFG_PATH);
+        (void)unlink(ZVP_LUT_CFG_PATH ".tmp");
         (void)unlink(ZVP_LUT_BUNDLE_PATH);
-#if ZVP_FEAT_FILTER_LOG
+        (void)unlink(ZVP_LUT_BUNDLE_PATH ".tmp");
         (void)unlink(ZVP_FLOG_CFG_PATH);
-#endif
+        (void)unlink(ZVP_FLOG_CFG_PATH ".tmp");
+        (void)unlink(ZVP_RECLOCK_CFG_PATH);
+        (void)unlink(ZVP_RECLOCK_CFG_PATH ".tmp");
+        (void)unlink(ZVP_SHARE_INI_PATH);
+        (void)unlink(ZVP_SHARE_INI_PATH ".tmp");
+        (void)unlink("/setting/zvc/.share.ini.tmp");
     } else if (st == ZVP_GATE_DISABLED_UNINSTALL) {
         zvp_runtime_reset_prefs();
         (void)unlink(ZVP_CAL_CFG_PATH);
+        (void)unlink(ZVP_CAL_CFG_PATH ".tmp");
         (void)unlink(ZVP_LUT_CFG_PATH);
+        (void)unlink(ZVP_LUT_CFG_PATH ".tmp");
         (void)unlink(ZVP_LUT_BUNDLE_PATH);
-#if ZVP_FEAT_FILTER_LOG
+        (void)unlink(ZVP_LUT_BUNDLE_PATH ".tmp");
         (void)unlink(ZVP_FLOG_CFG_PATH);
-#endif
+        (void)unlink(ZVP_FLOG_CFG_PATH ".tmp");
+        (void)unlink(ZVP_RECLOCK_CFG_PATH);
+        (void)unlink(ZVP_RECLOCK_CFG_PATH ".tmp");
+        (void)unlink(ZVP_SHARE_INI_PATH);
+        (void)unlink(ZVP_SHARE_INI_PATH ".tmp");
+        (void)unlink("/setting/zvc/.share.ini.tmp");
         bool un_ok = zvp_boot_guard_disable_preload(
             &s_bg_ops, ZVP_MODE_DMODE_PATH, ZVP_MODE_PRELOAD_PATH);
         (void)unlink(ZVP_BOOT_GUARD_PATH);
@@ -1944,9 +1967,12 @@ static void ensure_boot_evaluated_ui_thread(uint64_t now)
 
 #include <unistd.h>
 
+static volatile bool s_is_im_process = false;
+
 __attribute__((constructor))
 static void zvp_on_preload_init(void)
 {
+    __atomic_store_n(&s_is_im_process, false, __ATOMIC_RELEASE);
     memset(&g_rt, 0, sizeof(g_rt));
     g_rt.temp_box_c10 = -1;
     g_rt.temp_batt_c10 = -1;
@@ -1974,6 +2000,7 @@ static void zvp_on_preload_init(void)
         g_rt.plugin_active = false;
         return;
     }
+    __atomic_store_n(&s_is_im_process, true, __ATOMIC_RELEASE);
 
     zvp_boot_guard_state_t bg;
     if (zvp_boot_guard_enter(&s_bg_ops,
@@ -1994,6 +2021,9 @@ static void zvp_on_preload_init(void)
 __attribute__((destructor))
 static void zvp_on_process_exit(void)
 {
+    if (!__atomic_load_n(&s_is_im_process, __ATOMIC_ACQUIRE)) {
+        return;
+    }
     __atomic_store_n(&g_rt.shutting_down, true, __ATOMIC_RELEASE);
     size_t mod_cnt = 0u;
     const zvp_module_t *const *mods = zvp_modules_get(&mod_cnt);
@@ -3304,18 +3334,26 @@ bool zvp_runtime_on_exposure_osal_msg(uint32_t msg_id,
 static bool is_playback_open_fast(void)
 {
 #if defined(__arm__) && !defined(ZVP_HOST_TEST)
-    typedef int (*fn_is_pb_open_t)(void);
-    static fn_is_pb_open_t s_fn_pb = NULL;
+    typedef bool (*fn_pb_bool_t)(void);
+    static fn_pb_bool_t s_fn_pb_open = NULL;
+    static fn_pb_bool_t s_fn_pb_exist = NULL;
     static volatile int s_looked = 0;
-    fn_is_pb_open_t fn = __atomic_load_n(&s_fn_pb, __ATOMIC_ACQUIRE);
-    if (!fn && !__atomic_load_n(&s_looked, __ATOMIC_RELAXED)) {
-        fn = (fn_is_pb_open_t)dlsym(RTLD_DEFAULT, "_ZN18WrapperSettingUtil14isPlaybackOpenEv");
-        if (fn) {
-            __atomic_store_n(&s_fn_pb, fn, __ATOMIC_RELEASE);
+    fn_pb_bool_t fn_open = __atomic_load_n(&s_fn_pb_open, __ATOMIC_ACQUIRE);
+    fn_pb_bool_t fn_exist = __atomic_load_n(&s_fn_pb_exist, __ATOMIC_ACQUIRE);
+    if (!fn_open && !fn_exist && !__atomic_load_n(&s_looked, __ATOMIC_RELAXED)) {
+        fn_open = (fn_pb_bool_t)zvp_hal_find_sym(
+            "_ZN18WrapperSettingUtil14isPlaybackOpenEv", "/usr/lib/viewUnified2.so");
+        fn_exist = (fn_pb_bool_t)zvp_hal_find_sym(
+            "_ZN27CmnForUseMultipleViewStatus20getPbExistenceStatusEv", "/usr/lib/viewUnified2.so");
+        if (fn_open) {
+            __atomic_store_n(&s_fn_pb_open, fn_open, __ATOMIC_RELEASE);
+        }
+        if (fn_exist) {
+            __atomic_store_n(&s_fn_pb_exist, fn_exist, __ATOMIC_RELEASE);
         }
         __atomic_store_n(&s_looked, 1, __ATOMIC_RELEASE);
     }
-    return fn ? (fn() != 0) : false;
+    return (fn_exist && fn_exist()) || (fn_open && fn_open());
 #else
     return false;
 #endif
@@ -3459,7 +3497,7 @@ static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev, bool nati
 #else
             bool pose_want_lever = false;
 #endif
-            if (pose_want_lever || (zf != ZVP_ZOOM_FUNC_STOCK && zf != ZVP_ZOOM_FUNC_DISABLE)) {
+            if (pose_want_lever || zf != ZVP_ZOOM_FUNC_STOCK) {
                 g_rt.input.playback_active = is_playback_open_fast();
                 if (pose_want_lever || zf == ZVP_ZOOM_FUNC_LUT_DRAWER) {
                     g_rt.input.native_ui_open = is_native_ui_open_fast();
@@ -3469,8 +3507,6 @@ static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev, bool nati
                     g_rt.input.palette_active = false;
 #endif
                 }
-            } else {
-                g_rt.input.playback_active = false;
             }
         } else if ((keycode == ZVP_KEY_DELETE && g_rt.input.safety_hotkey != 0u) ||
                    (keycode == ZVP_KEY_FN &&
@@ -4161,12 +4197,14 @@ void *_ZN12InputService11createEventEmh(void *self, unsigned long ev_id, unsigne
         if ((ev32_s & 0xFFFFFFF0u) == 0x15010030u && (ev32_s == 0x15010030u || (ev32_s & 0xFu) == 2u)) {
             trigger_shutter_sound_if_enabled(zvp_monotonic_ms());
         }
-        /* 防御性拦截：若禁用 W/T 或开启重映射且不在回放模式，阻止旁路变焦事件漏进 createEvent */
+        /* 防御性拦截：若禁用 W/T 且不在回放模式，阻止旁路变焦事件漏进 createEvent；回放模式恢复变焦杆缩放 */
         uint32_t base_s = ev32_s & 0xFFFFFFF0u;
-        if (base_s == ZVP_KEY_ZOOM_W && g_rt.input.zoom_w_func == ZVP_ZOOM_FUNC_DISABLE) {
+        if (base_s == ZVP_KEY_ZOOM_W && g_rt.input.zoom_w_func == ZVP_ZOOM_FUNC_DISABLE &&
+            !is_playback_open_fast()) {
             return NULL;
         }
-        if (base_s == ZVP_KEY_ZOOM_T && g_rt.input.zoom_t_func == ZVP_ZOOM_FUNC_DISABLE) {
+        if (base_s == ZVP_KEY_ZOOM_T && g_rt.input.zoom_t_func == ZVP_ZOOM_FUNC_DISABLE &&
+            !is_playback_open_fast()) {
             return NULL;
         }
         if (mode_dial_lever_blocks(base_s, g_rt.input.zoom_w_func, g_rt.input.zoom_t_func)) {

@@ -27,6 +27,9 @@
 #if ZVP_FEAT_POSE_GUIDE
 #include "zvp_pose.h"
 #endif
+#if ZVP_FEAT_FILE_SHARE
+#include "zvp_share.h"
+#endif
 #if ZVP_FEAT_LUT
 #include "zvp_lut.h"
 #include "zvp_color_blob.h"
@@ -369,6 +372,45 @@ static void test_wifi5g_byte_mismatch_guard(void)
     assert(zvp_wifi5g_set_enabled(&wifi, true) != 0);
     assert(wifi.state == ZVP_PATCH_ERROR);
     assert(g_mock_netsvc_mem[0] == 0xAA);
+
+    /* 按需激活模式：仅开启能力偏好时不写入 Backup、不激活补丁；启用 Wi-Fi 时才启动 */
+    reset_mocks();
+    g_mock_netsvc_loaded = false;
+    g_mock_caution_loaded = false;
+    zvp_wifi5g_init(&wifi, &pops);
+    zvp_wifi5g_set_armed(&wifi, true);
+    assert(wifi.enabled && wifi.armed_only && wifi.state == ZVP_PATCH_IDLE);
+    assert(!wifi.backup_applied && !wifi.net_patched && !wifi.caution_patched);
+    assert(g_mock_backup_write_count == 0);
+    zvp_wifi5g_poll(&wifi);
+    assert(wifi.armed_only && wifi.state == ZVP_PATCH_IDLE && g_mock_backup_write_count == 0);
+
+    /* 未实际激活直接关闭：零 Backup 恢复写入 */
+    zvp_wifi5g_set_armed(&wifi, false);
+    assert(!wifi.enabled && !wifi.armed_only && wifi.state == ZVP_PATCH_IDLE);
+    assert(g_mock_backup_write_count == 0);
+
+    /* 再次待命，模拟原厂加载 libNetService.so 后自动激活 */
+    zvp_wifi5g_set_armed(&wifi, true);
+    assert(wifi.armed_only && g_mock_backup_write_count == 0);
+    g_mock_netsvc_loaded = true;
+    g_mock_caution_loaded = true;
+    zvp_wifi5g_poll(&wifi);
+    assert(!wifi.armed_only && wifi.state == ZVP_PATCH_ACTIVE);
+    assert(wifi.backup_applied && wifi.net_patched && wifi.caution_patched);
+    assert(g_mock_backup_write_count > 0);
+    assert(g_mock_bk_ap_pair[0] == ZVP_WIFI_BAND_5G);
+
+    /* 模拟插件无线文件共享主动调用 Wi-Fi（libNetService.so 未加载时也立即激活） */
+    reset_mocks();
+    g_mock_netsvc_loaded = false;
+    g_mock_caution_loaded = false;
+    zvp_wifi5g_init(&wifi, &pops);
+    zvp_wifi5g_set_armed(&wifi, true);
+    assert(wifi.armed_only && g_mock_backup_write_count == 0);
+    assert(zvp_wifi5g_activate_if_armed(&wifi) == 0);
+    assert(!wifi.armed_only && wifi.backup_applied && wifi.state == ZVP_PATCH_WAIT_NETSVC);
+    assert(g_mock_bk_ap_pair[0] == ZVP_WIFI_BAND_5G);
 }
 #endif /* ZVP_FEAT_WIFI5G */
 
@@ -3264,13 +3306,52 @@ static void test_fn_long_press_palette_and_short_replay(void)
     zvp_input_set_edge_swipe_enabled(&in, true);
     zvp_input_set_fn_long_enabled(&in, true);
     assert(in.fn_long_mode == ZVP_FN_LONG_PALETTE);
-#else
-    /* 精简版 / 关闭调色盘时：Fn 物理键默认禁用且编译期 100% 透传原厂，绝不拦截或延迟 */
+#elif ZVP_FEAT_LUT
+    /* 精简版 / 关闭调色盘但启用 LUT 时：Fn 默认关闭长按（原厂零延迟透传），支持手动切换为长按呼出滤镜 */
     assert(!in.fn_long_enabled && in.fn_long_mode == ZVP_FN_LONG_OFF);
     assert(zvp_input_process_key(&in, ZVP_KEY_FN, true, 1000u) == ZVP_ACT_NONE);
     assert(zvp_input_tick(&in, 1600u) == ZVP_ACT_NONE);
     assert(zvp_input_process_key(&in, ZVP_KEY_FN, false, 1700u) == ZVP_ACT_NONE);
-    /* 即使外部强行开启标志位，编译期未启用调色盘时依然保持 100% 原厂透传 */
+
+    /* 调色盘档与旧 bool 开关在未启用调色盘时自动回落关闭 */
+    zvp_input_set_fn_long_mode(&in, ZVP_FN_LONG_PALETTE);
+    assert(!in.fn_long_enabled && in.fn_long_mode == ZVP_FN_LONG_OFF);
+    zvp_input_set_fn_long_enabled(&in, true);
+    assert(!in.fn_long_enabled && in.fn_long_mode == ZVP_FN_LONG_OFF);
+
+    /* 手动在操控页开启「长按打开滤镜」后生效：短按回放原厂 Fn，长按 >=500ms 开关滤镜抽屉 */
+    zvp_input_set_fn_long_mode(&in, ZVP_FN_LONG_LUT);
+    assert(in.fn_long_enabled && in.fn_long_mode == ZVP_FN_LONG_LUT);
+    zvp_input_set_edge_swipe_enabled(&in, false);
+
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, true, 2000u) == (ZVP_ACT_DEFER_FN | ZVP_ACT_CONSUME_SYS));
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, false, 2200u) == ZVP_ACT_REPLAY_FN);
+    assert(!in.lut_drawer_open);
+
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, true, 3000u) == (ZVP_ACT_DEFER_FN | ZVP_ACT_CONSUME_SYS));
+    assert(zvp_input_tick(&in, 3500u) == (ZVP_ACT_TOGGLE_LUT_DRAWER | ZVP_ACT_CONSUME_SYS));
+    assert(in.lut_drawer_open);
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, false, 3600u) == ZVP_ACT_CONSUME_SYS);
+
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, true, 4000u) == ZVP_ACT_CONSUME_SYS);
+    assert(zvp_input_tick(&in, 4500u) == (ZVP_ACT_TOGGLE_LUT_DRAWER | ZVP_ACT_CONSUME_SYS));
+    assert(!in.lut_drawer_open);
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, false, 4600u) == ZVP_ACT_CONSUME_SYS);
+
+    /* 回放与原厂菜单避让 */
+    in.playback_active = true;
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, true, 5000u) == ZVP_ACT_NONE);
+    assert(zvp_input_tick(&in, 5600u) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, false, 5700u) == ZVP_ACT_NONE);
+    in.playback_active = false;
+    zvp_input_set_edge_swipe_enabled(&in, true);
+    zvp_input_set_fn_long_mode(&in, ZVP_FN_LONG_OFF);
+#else
+    /* 调色盘与滤镜均关闭时：Fn 物理键编译期 100% 透传原厂，绝不拦截或延迟 */
+    assert(!in.fn_long_enabled && in.fn_long_mode == ZVP_FN_LONG_OFF);
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, true, 1000u) == ZVP_ACT_NONE);
+    assert(zvp_input_tick(&in, 1600u) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, false, 1700u) == ZVP_ACT_NONE);
     zvp_input_set_fn_long_mode(&in, ZVP_FN_LONG_LUT);
     assert(!in.fn_long_enabled && in.fn_long_mode == ZVP_FN_LONG_OFF);
     zvp_input_set_fn_long_enabled(&in, true);
@@ -3876,10 +3957,11 @@ static void test_zoom_lever_remap(void)
     assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T, true, 500u) == ZVP_ACT_CONSUME_SYS);
     assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T_AUX, false, 510u) == ZVP_ACT_CONSUME_SYS);
 
-    /* 3. 回放模式：重映射端透传原厂缩放，禁用端保持禁用 */
+    /* 3. 回放模式：重映射端与禁用端均恢复透传原厂缩放 */
     st.playback_active = true;
     assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 600u) == ZVP_ACT_NONE);
-    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T, true, 610u) == ZVP_ACT_CONSUME_SYS);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T, true, 610u) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T_AUX, false, 615u) == ZVP_ACT_NONE);
     st.playback_active = false;
 
     /* 4. 菜单开启状态：W/T 全吞掉以免透传 */
@@ -3933,8 +4015,8 @@ static void test_mode_dial_lever_edges(void)
     assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W_AUX, true, 33u) == ZVP_ACT_NONE);
     assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 34u) == ZVP_ACT_NONE);
     assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W_AUX, false, 35u) == ZVP_ACT_NONE);
-    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T, true, 36u) == ZVP_ACT_CONSUME_SYS);
-    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T, false, 37u) == ZVP_ACT_CONSUME_SYS);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T, true, 36u) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_T, false, 37u) == ZVP_ACT_NONE);
 
     st.playback_active = false;
     zvp_input_set_zoom_map(&st, ZVP_ZOOM_FUNC_MODE_DIAL, ZVP_ZOOM_FUNC_MODE_DIAL);
@@ -11735,6 +11817,128 @@ int main(void)
 #endif
 #if ZVP_FEAT_REC_LOCK
     test_rec_lock_state_machine_and_zoom_lever();
+#endif
+#if ZVP_FEAT_FILE_SHARE
+    {
+        /* 文件共享纯逻辑 + 传输优化辅助全量单元测试 */
+        zvp_share_ctx_t sh;
+        zvp_share_init(&sh, NULL);
+        assert(sh.state == ZVP_SHARE_OFF);
+        assert(sh.cfg.http_port == ZVP_SHARE_DEFAULT_HTTP_PORT);
+        assert(zvp_share_is_valid_channel(36u) && zvp_share_channel_to_freq(149u) == 5745u);
+        assert(zvp_share_cycle_channel(149u, 1) == 153u);
+
+        /* wpa_cli scan_results 解析：去重保最强、降序排列、忽略隐藏 SSID */
+        const char *scan_txt =
+            "bssid / frequency / signal level / flags / ssid\n"
+            "aa:bb:cc:dd:ee:01\t2412\t-68\t[WPA2-PSK-CCMP][ESS]\tHomeNet\n"
+            "aa:bb:cc:dd:ee:02\t5745\t-42\t[WPA2-PSK-CCMP][ESS]\tHomeNet\n"
+            "aa:bb:cc:dd:ee:03\t5180\t-55\t[ESS]\tCafeFree\n"
+            "aa:bb:cc:dd:ee:04\t2437\t-30\t[WPA2-PSK-CCMP][ESS]\t\\x00\\x00\n";
+        zvp_share_ap_item_t aps[8];
+        uint32_t ap_n = zvp_share_parse_scan_results(scan_txt, aps, 8u);
+        assert(ap_n == 2u);
+        assert(strcmp(aps[0].ssid, "HomeNet") == 0 && aps[0].rssi == -42 && aps[0].freq == 5745u && aps[0].secured == 1u);
+        assert(strcmp(aps[1].ssid, "CafeFree") == 0 && aps[1].rssi == -55 && aps[1].secured == 0u);
+
+        /* 超过 max_items 时：前 16 条弱 2.4G 不应挤掉第 17 条强 5G 热点 */
+        {
+            char big_scan[2048];
+            size_t pos = (size_t)snprintf(big_scan, sizeof(big_scan),
+                                          "bssid / frequency / signal level / flags / ssid\n");
+            for (int i = 0; i < 16; ++i) {
+                pos += (size_t)snprintf(big_scan + pos, sizeof(big_scan) - pos,
+                                        "00:11:22:33:44:%02x\t2412\t-%d\t[WPA2-PSK-CCMP][ESS]\tWeak24G_%02d\n",
+                                        i, 70 + i, i);
+            }
+            (void)snprintf(big_scan + pos, sizeof(big_scan) - pos,
+                           "00:11:22:33:44:ff\t5745\t-38\t[WPA2-PSK-CCMP][ESS]\tTarget5G\n");
+            zvp_share_ap_item_t top16[16];
+            uint32_t tn = zvp_share_parse_scan_results(big_scan, top16, 16u);
+            assert(tn == 16u);
+            assert(strcmp(top16[0].ssid, "Target5G") == 0 && top16[0].freq == 5745u && top16[0].rssi == -38);
+        }
+
+        /* 兼容解析 zvp_wifi.conf (ssid=/psk=) */
+        const char *wconf = "mode=sta\nssid=\"Studio5G\"\npsk=secret1234\n";
+        char wssid[33] = { 0 }, wpass[65] = { 0 };
+        assert(zvp_share_parse_wifi_conf_text(wconf, strlen(wconf), wssid, sizeof(wssid), wpass, sizeof(wpass)));
+        assert(strcmp(wssid, "Studio5G") == 0 && strcmp(wpass, "secret1234") == 0);
+
+        /* INI 序列化与解析往返 */
+        sh.cfg.wifi_mode = ZVP_SHARE_WIFI_STA;
+        snprintf(sh.cfg.sta_ssid, sizeof(sh.cfg.sta_ssid), "StudioWiFi");
+        snprintf(sh.cfg.localsend_alias, sizeof(sh.cfg.localsend_alias), "My-ZVE10");
+        snprintf(sh.cfg.ftp_url, sizeof(sh.cfg.ftp_url), "ftp://192.168.1.9:2121");
+        snprintf(sh.cfg.ftp_remote_dir, sizeof(sh.cfg.ftp_remote_dir), "dcim/out");
+        sh.cfg.ftp_enabled = 1u;
+        sh.cfg.ftp_auto_push = 1u;
+        sh.cfg.ftp_include_raw = 0u;
+        char ini[1024];
+        size_t ilen = 0u;
+        assert(zvp_share_config_format_ini(&sh.cfg, ini, sizeof(ini), &ilen) == 0 && ilen > 0u);
+        zvp_share_config_t parsed;
+        zvp_share_config_set_defaults(&parsed);
+        assert(zvp_share_config_parse_ini(&parsed, ini, ilen) == 0);
+        assert(parsed.wifi_mode == ZVP_SHARE_WIFI_STA);
+        assert(strcmp(parsed.sta_ssid, "StudioWiFi") == 0);
+        assert(strcmp(parsed.localsend_alias, "My-ZVE10") == 0);
+        assert(parsed.ftp_auto_push == 1u && parsed.ftp_include_raw == 0u);
+
+        /* FTP 过滤与 URL 构造 */
+        assert(zvp_share_ftp_should_push_kind(&parsed, ZVP_MEDIA_JPG));
+        assert(!zvp_share_ftp_should_push_kind(&parsed, ZVP_MEDIA_ARW));
+        char ftp_url[256];
+        assert(zvp_share_build_ftp_url(&parsed, "DSC0001.JPG", ftp_url, sizeof(ftp_url)) == 0);
+        assert(strcmp(ftp_url, "ftp://192.168.1.9:2121/dcim/out/DSC0001.JPG") == 0);
+
+        /* Range 解析（含越界拒绝 -> 416） */
+        uint64_t rs = 0u, re = 0u;
+        assert(zvp_share_parse_range("bytes=0-99", 1000u, &rs, &re) && rs == 0u && re == 99u);
+        assert(zvp_share_parse_range("bytes=500-", 1000u, &rs, &re) && rs == 500u && re == 999u);
+        assert(!zvp_share_parse_range("bytes=1200-1500", 1000u, &rs, &re));
+
+        /* ETag 确定性指纹 */
+        char e1[40], e2[40], e3[40];
+        assert(zvp_share_build_etag("A:/DCIM/100MSDCF/DSC0001.JPG", 4096u, e1, sizeof(e1)) > 4u);
+        assert(zvp_share_build_etag("A:/DCIM/100MSDCF/DSC0001.JPG", 4096u, e2, sizeof(e2)) > 4u);
+        assert(zvp_share_build_etag("A:/DCIM/100MSDCF/DSC0001.JPG", 4097u, e3, sizeof(e3)) > 4u);
+        assert(strcmp(e1, e2) == 0 && strcmp(e1, e3) != 0);
+
+        /* LocalSend v2 info / announce JSON 与对端设备表维护 */
+        snprintf(sh.active_ip, sizeof(sh.active_ip), "192.168.43.1");
+        char jbuf[512];
+        size_t lj = zvp_share_build_localsend_info_json(&sh, jbuf, sizeof(jbuf));
+        assert(lj > 0u && strstr(jbuf, "\"version\":\"2.0\"") != NULL);
+        assert(strstr(jbuf, "\"alias\":\"My-ZVE10\"") != NULL);
+        size_t aj = zvp_share_build_localsend_announce_json(&sh, true, jbuf, sizeof(jbuf));
+        assert(aj > 0u && strstr(jbuf, "\"announce\":true") != NULL);
+        size_t rj = zvp_share_build_localsend_announce_json(&sh, false, jbuf, sizeof(jbuf));
+        assert(rj > 0u && strstr(jbuf, "\"announce\":false") != NULL);
+
+        const char *peer_msg = "{\"alias\":\"iPhone-15\",\"version\":\"2.0\",\"deviceModel\":\"iPhone\","
+                               "\"fingerprint\":\"fp-phone-1\",\"port\":53317,\"protocol\":\"https\",\"announce\":true}";
+        zvp_share_ls_peer_t pr;
+        bool is_ann = false;
+        assert(zvp_share_parse_localsend_peer(peer_msg, strlen(peer_msg), "192.168.43.10", 1000u, &pr, &is_ann));
+        assert(is_ann && strcmp(pr.alias, "iPhone-15") == 0 && strcmp(pr.ip, "192.168.43.10") == 0);
+        assert(pr.port == 53317u && pr.https == 1u);
+        zvp_share_upsert_localsend_peer(&sh, &pr);
+        assert(sh.ls_peer_count == 1u);
+        /* 同一 fingerprint 去重更新不重复计数 */
+        pr.last_seen_ms = 2000u;
+        zvp_share_upsert_localsend_peer(&sh, &pr);
+        assert(sh.ls_peer_count == 1u && sh.ls_peers[0].last_seen_ms == 2000u);
+
+        size_t sj = zvp_share_build_status_json(&sh, jbuf, sizeof(jbuf));
+        assert(sj > 0u && strstr(jbuf, "\"http_kbps\":") != NULL);
+        assert(strstr(jbuf, "\"localsend_enabled\":1") != NULL);
+        assert(strstr(jbuf, "\"localsend_peers\":1") != NULL);
+
+        /* 复位回到默认待机 */
+        assert(zvp_share_full_reset(&sh) == 0 && sh.state == ZVP_SHARE_OFF);
+        assert(sh.cfg.wifi_mode == ZVP_SHARE_WIFI_AP && sh.ls_peer_count == 0u);
+    }
 #endif
     printf("[通过] zvp 全部核心逻辑单元测试通过！\n");
     return 0;

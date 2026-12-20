@@ -53,6 +53,9 @@
 #ifndef ZVP_FEAT_WIFI5G
 #define ZVP_FEAT_WIFI5G 1
 #endif
+#ifndef ZVP_FEAT_FILE_SHARE
+#define ZVP_FEAT_FILE_SHARE 1
+#endif
 #ifndef ZVP_FEAT_VIDEO_META
 #define ZVP_FEAT_VIDEO_META 1
 #endif
@@ -111,6 +114,7 @@ typedef struct zvp_wifi5g_platform_ops {
 typedef struct zvp_wifi5g_ctx {
     zvp_wifi5g_state_t state;
     bool enabled;
+    bool armed_only; /* 仅开启 5G 能力偏好，等待 Wi-Fi 启用/调用时再实际激活 */
     bool net_patched;
     bool caution_patched;
     bool backup_initialized;
@@ -129,6 +133,8 @@ typedef struct zvp_wifi5g_ctx {
 
 void zvp_wifi5g_init(zvp_wifi5g_ctx_t *ctx, const zvp_wifi5g_platform_ops_t *ops);
 int  zvp_wifi5g_set_enabled(zvp_wifi5g_ctx_t *ctx, bool enable);
+void zvp_wifi5g_set_armed(zvp_wifi5g_ctx_t *ctx, bool enable);
+int  zvp_wifi5g_activate_if_armed(zvp_wifi5g_ctx_t *ctx);
 void zvp_wifi5g_poll(zvp_wifi5g_ctx_t *ctx);
 
 /* ============================================================================
@@ -501,7 +507,8 @@ typedef enum {
     ZVP_LABEL_ZH = 1,
     ZVP_LABEL_VI = 2,
     ZVP_LABEL_JA = 3,
-    ZVP_LABEL_TH = 4
+    ZVP_LABEL_TH = 4,
+    ZVP_LABEL_ID = 5
 } zvp_label_lang_t;
 
 const char *zvp_zoom_func_label(zvp_zoom_func_t func, zvp_label_lang_t lang);

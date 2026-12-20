@@ -16,7 +16,7 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
   <a href="#sponsor"><img src="https://img.shields.io/badge/Sponsor-Token%20Support-ff69b4?style=flat-square&logo=githubsponsors&logoColor=white" height="20" alt="Sponsor"></a>
 </p>
 
-**English** · [简体中文](README.md) · [Tiếng Việt](README.vi.md) · [日本語](README.ja.md) · [ภาษาไทย](README.th.md)
+**English** · [简体中文](README.md) · [Tiếng Việt](README.vi.md) · [日本語](README.ja.md) · [ภาษาไทย](README.th.md) · [Bahasa Indonesia](README.id.md)
 
 [Features](#-features) · [Quick Start](#-quick-start) · [Quick Controls](#-quick-controls) · [Docs & Creator Guides](#-docs--creator-guides) · [ZVP-Share Hub](https://nolan2628.github.io/ZVP-Share/) · [Community](#-community) · [Sponsor](#sponsor)
 
@@ -39,9 +39,9 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 | **Image** | **Safety Shutter** | ✅ | Automatic minimum still shutter speed floor scaled by real-time equivalent focal length (isolated from movie mode) |
 | **Image** | **Recording Auto-Lock (AWB/AE)** | ✅ | 4-mode toggle (`Off / AWB / AE / AWB+AE`) locking AWB & AE while recording with auto-release on stop, top-right `AWB-L` indicator, and manual zoom-lever AWB Lock toggle (native model API, zero NVRAM writes) |
 | **Tools** | **Focus / Film Bracket & Double Exposure** | ✅ | Automated multi-step focus bracketing, 2/3-shot RAM film bracketing, and in-camera Double Exposure with ghost preview & EXIF |
-| **Tools** | **Custom Shutter Sound** | ✅ | Built-in sounds + SD `.WAV` import, per-frame burst trigger, and top-left quick switcher widget |
+| **Tools** | **Custom Shutter Sound & File Share** | ✅ | Left: built-in sounds + SD `.WAV` import & top-left switcher widget; Right: wireless File Share (HTTP album with `All/JPG/ARW/MP4`, native Sony `THMBNL` MP4 cover thumbnails, **SD card root browser**, isolated selection, plus LocalSend / FTP auto-push & 5GHz AP/STA) |
 | **Control** | **Mode Dial / Lever / Skip S&Q / Touch** | ✅ | 25 zoom-lever actions (incl. manual AWB Lock), Virtual Mode Dial (P/A/S/M & PP), **Skip S&Q Mode (direct Still/Movie toggle without stopping Timecode)**, edge-swipe toggles, and native MENU/Fn/Playback touch |
-| **System** | **Auto Flip / 5GHz Wi-Fi / Safe Reset** | ✅ | 180° flip-screen adaptation, one-tap China-standard 5GHz Wi-Fi toggle, and two-tap Safe Reset |
+| **System** | **Auto Flip / 5GHz Wi-Fi / Temp Overlay / Reset** | ✅ | 180° flip-screen adaptation, on-demand China-standard 5GHz Wi-Fi (armed without NVRAM writes until Wi-Fi starts), full-width temp overlay, and two-tap Safe Reset |
 | — | **Super Burst (`超级连拍`)** | 🚧 | Planned on the roadmap |
 | — | **[New UI](https://github.com/nolan2628/ZVE10-Astra-Public)** | 🚧 | In development with Creator App support |
 
@@ -59,6 +59,10 @@ The Agent automatically fetches the matching **`full`** or **`lite`** release bi
 ### Option 2: Manual USB Install & Building from Source
 - **Windows First-Time Driver Note**: Download [`zadig-2.9.exe`](https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe) and install **`libusbK`** for both Mass Storage (`054C:0D95`) and Service Mode (`054C:0336`). Seeing **"Check the connected device"** on the LCD during USB communication is normal — **do NOT unplug the cable**.
 - Full CLI commands, uninstall steps, host tests, and ARM cross-build instructions: **[Installation & Developer Guide](docs/developer-guide.en.md)**.
+
+### Option 3: Android Install (Experimental)
+- Requires **Shizuku** or **Root** permissions.
+- This is an experimental installation method. See **[xiguadoudou/ZV-E10-Installer](https://github.com/xiguadoudou/ZV-E10-Installer)** for details and usage instructions.
 
 ### Safety & Instant Stock Recovery
 1. **No Card, No Plugin**: Booting without an SD card keeps the camera 100% stock.

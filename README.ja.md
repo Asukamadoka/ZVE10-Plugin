@@ -16,7 +16,7 @@
   <a href="#スポンサー支援"><img src="https://img.shields.io/badge/Sponsor-Token%20Support-ff69b4?style=flat-square&logo=githubsponsors&logoColor=white" height="20" alt="スポンサー支援"></a>
 </p>
 
-[English](README.en.md) · [简体中文](README.md) · [Tiếng Việt](README.vi.md) · **日本語** · [ภาษาไทย](README.th.md)
+[English](README.en.md) · [简体中文](README.md) · [Tiếng Việt](README.vi.md) · **日本語** · [ภาษาไทย](README.th.md) · [Bahasa Indonesia](README.id.md)
 
 [機能一覧](#-機能一覧) · [クイックスタート](#-クイックスタート) · [よく使う操作](#-よく使う操作) · [ドキュメントと作成ガイド](#-ドキュメントと作成ガイド) · [ZVP-Share フィルタ＆ポーズ市場](https://nolan2628.github.io/ZVP-Share/) · [コミュニティ](#-コミュニティ) · [スポンサー支援](#スポンサー支援)
 
@@ -39,9 +39,9 @@
 | **画質** | **安全シャッター速度** | ✅ | リアルタイム換算焦点距離に応じて静止画の下限シャッター速度を自動維持（動画モードとは自動分離） |
 | **画質** | **録画ロック (AWB / AE)** | ✅ | 4モード（`切 / AWB / AE / AWB+AE`）で録画中のAWB・AEを自動固定＆停止時自動解除。右上の `AWB-L` 表示とズームレバー手動AWBロック対応（純正モデルAPI使用・NVRAM非書込） |
 | **ツール** | **フォーカス / フィルム連写・多重露光** | ✅ | 自動ステップ・フォーカスブラケット、2/3枚フィルムシミュレーションブラケット、半透明ガイド付きカメラ内多重露光（EXIF保持） |
-| **ツール** | **カスタムシャッター音** | ✅ | 内蔵音源 + SDカード `.WAV` インポート、連写各コマ発音、左上の小型切替ウィジェット対応 |
+| **ツール** | **カスタムシャッター音 & ワイヤレス共有** | ✅ | 左: 内蔵音源 + SD `.WAV` インポート＆左上ミニ切替；右: ワイヤレス共有（`全部/JPG/ARW/MP4`・純正 `THMBNL` MP4サムネイル・**SDルートブラウザ**・選択状態分離、LocalSend / FTP自動送信・5GHz AP/STA対応） |
 | **操作** | **仮想モードダイヤル / レバー / S&Qスキップ / 全タッチ** | ✅ | ズームレバー25機能割当（手動AWBロック含む）、仮想モードダイヤル（P/A/S/M・PP直切替）、**モード切替でS&Qスキップ（タイムコードを途切れさせず静止画↔動画直切替）**、左右端スワイプ設定、純正MENU/Fn/再生の全タッチ操作 |
-| **システム** | **180°反転追従 / 5GHz Wi-Fi / 安全リセット** | ✅ | 自撮り180°反転自動追従、中国向け5GHz Wi-Fiワンタップ切替、2回タップ安全リセット |
+| **システム** | **180°反転追従 / 5GHz Wi-Fi / 温度表示 / 安全リセット** | ✅ | 自撮り180°反転自動追従、中国向け5GHz Wi-Fi **オンデマンド有効化**（待機中はNVRAM非書込、Wi-Fi起動時に自動適用）、全幅温度表示、2回タップ安全リセット |
 | — | **スーパー連写** | 🚧 | ロードマップにて開発計画中 |
 | — | **[新UI](https://github.com/nolan2628/ZVE10-Astra-Public)** | 🚧 | 開発中（Creator App 対応予定） |
 
@@ -64,6 +64,10 @@ Agent が **[GitHub Releases](https://github.com/nolan2628/ZVE10-Plugin/releases
   cmake --build build-arm-ja -j
   ```
 - 完全な USB 導入手順、アンインストール方法、ホスト単体テスト、カスタムビルドの詳細は **[インストール＆開発者ガイド（英語）](docs/developer-guide.en.md)** / **[中国語](docs/developer-guide.md)** をご覧ください。
+
+### 方法 3：Android インストール（実験的）
+- **Shizuku** または **Root** 権限が必要です。
+- 実験的な導入方法のため、手順と注意事項は **[xiguadoudou/ZV-E10-Installer](https://github.com/xiguadoudou/ZV-E10-Installer)** を参照してください。
 
 ### 安全設計と即時原状復帰
 1. **SDカードを抜けば完全純正起動**：SDカード未挿入で起動するとプラグインは休止し、100% 純正状態で動作します。

@@ -16,7 +16,7 @@
   <a href="#赞助支持"><img src="https://img.shields.io/badge/赞助-Token%20支持-ff69b4?style=flat-square&logo=githubsponsors&logoColor=white" height="20" alt="赞助支持"></a>
 </p>
 
-[English](README.en.md) · **简体中文** · [Tiếng Việt](README.vi.md) · [日本語](README.ja.md) · [ภาษาไทย](README.th.md)
+[English](README.en.md) · **简体中文** · [Tiếng Việt](README.vi.md) · [日本語](README.ja.md) · [ภาษาไทย](README.th.md) · [Bahasa Indonesia](README.id.md)
 
 [功能一览](#-功能一览) · [快速开始](#-快速开始) · [常用快捷操作](#-常用快捷操作) · [文档与创作指南](#-文档与创作指南) · [ZVP-Share 滤镜与姿势市场](https://nolan2628.github.io/ZVP-Share/) · [社区交流](#-社区交流) · [赞助支持](#赞助支持)
 
@@ -39,9 +39,9 @@
 | **影像** | **自定义安全快门** | ✅ | 按实时等效焦距自动维持拍照最低安全快门下限（自动隔离视频模式） |
 | **影像** | **录像自动锁定 (AWB/AE)** | ✅ | 4 档开关（`关 / AWB / AE / AWB+AE`），开录自动锁定白平衡与曝光、停录自动释放，配右上角 `AWB-L` 指示与变焦拨杆手动切换 AWB 锁定（纯原厂模型接口，零写闪存与 NVRAM） |
 | **工具** | **对焦包围 / 胶片包围 / 双重曝光** | ✅ | 多步进自动对焦包围、2/3 张多滤镜胶片模拟包围、机内双重曝光（半透鬼影预览与 EXIF 保留） |
-| **工具** | **自定义快门音** | ✅ | 内置音效 + SD 卡 `.WAV` 导入，支持连拍每帧发声与拍摄左上角快捷切换浮窗 |
+| **工具** | **自定义快门音 & 无线文件共享** | ✅ | 左侧内置音效 + SD 卡 `.WAV` 导入与左上角浮窗；右侧无线文件共享（HTTP 扫码相册支持 `全部/JPG/ARW/MP4`、索尼原厂 `THMBNL` 视频封面缩略图、**SD 卡根目录浏览器**与独立全选隔离，另支持 LocalSend / FTP 边拍边推与 5GHz AP/STA） |
 | **操控** | **虚拟模式拨盘 / 拨杆 / 跳 S&Q / 全触控** | ✅ | 变焦拨杆 25 项自定义（含手动 AWB 锁定）、虚拟模式拨盘直切 P/A/S/M 与 PP、**模式键跳过 S&Q（拍照↔录像直切不中断 Timecode）**、左右边缘手势开关、原厂 MENU/Fn/回放全触控 |
-| **系统** | **翻转自适应 / 5GHz Wi-Fi / 复位** | ✅ | 180° 自拍屏自动转向、中国区 5GHz Wi-Fi 一键切换、双击一键安全复位 |
+| **系统** | **翻转自适应 / 5GHz Wi-Fi / 温度浮窗 / 复位** | ✅ | 180° 自拍屏自动转向、中国区 5GHz Wi-Fi **按需激活**（开启仅待命零写 NVRAM，启用/调用 Wi-Fi 时自动启动）、通栏温度浮窗、双击一键安全复位 |
 | — | **超级连拍** | 🚧 | 路线图规划开发中 |
 | — | **[新UI](https://github.com/nolan2628/ZVE10-Astra-Public)** | 🚧 | 正在开发，支持 Creator App |
 
@@ -59,6 +59,10 @@ Agent 会按你的语言从 **[GitHub Releases](https://github.com/nolan2628/ZVE
 ### 方式二：手动 USB 安装与自行编译
 - **Windows 首次连机须知**：下载 [`zadig-2.9.exe`](https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe) 为大容量存储（`054C:0D95`）与服务模式（`054C:0336`）安装 **`libusbK`** 驱动；通信时相机弹出 **「请检查所连接的设备」** 属正常现象，**切勿拔线**。
 - 完整安装命令、卸载步骤、主机单测与多语言交叉编译请见 **[安装与开发者说明](docs/developer-guide.md)**。
+
+### 方式三：Android 端安装（实验性）
+- 需 **Shizuku** 或 **Root** 权限。
+- 该方式为实验性方案，具体步骤与注意事项请参考项目：**[xiguadoudou/ZV-E10-Installer](https://github.com/xiguadoudou/ZV-E10-Installer)**。
 
 ### 安全与回退保障
 1. **拔卡即停**：未插 SD 卡开机时插件保持休眠，100% 原厂启动。

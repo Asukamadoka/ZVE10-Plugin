@@ -52,6 +52,9 @@
 #if ZVP_FEAT_REC_LOCK
 #include "zvp_rec_lock.h"
 #endif
+#if ZVP_FEAT_FILE_SHARE
+#include "zvp_share.h"
+#endif
 #if ZVP_FEAT_NATIVE_TOUCH
 #include "zvp_menu_touch.h"
 #endif
@@ -533,6 +536,9 @@ typedef struct zvp_runtime {
 #if ZVP_FEAT_REC_LOCK
     zvp_rec_lock_ctx_t rec_lock;
     uint32_t           handled_awb_lock_seq;
+#endif
+#if ZVP_FEAT_FILE_SHARE
+    zvp_share_ctx_t    share;
 #endif
 #if ZVP_FEAT_SOUND
     uint64_t last_shutter_trig_ms;

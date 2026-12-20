@@ -1,3 +1,4 @@
+#include <string.h>
 #include "zvp_module.h"
 #include "zvp_runtime.h"
 #if ZVP_FEAT_PB_FOCUS
@@ -660,16 +661,32 @@ static bool mod_wifi_tick(zvp_runtime_t *rt, uint64_t now_ms,
                           bool *out_need_ui_refresh, bool *out_need_overlay_sync)
 {
     (void)out_need_overlay_sync;
+    bool share_active = false;
+#if ZVP_FEAT_FILE_SHARE
+    share_active = rt->share.desired_enabled ||
+                   rt->share.state == ZVP_SHARE_STARTING ||
+                   rt->share.state == ZVP_SHARE_READY;
+#endif
+    if (rt->wifi.enabled && rt->wifi.armed_only && share_active) {
+        zvp_wifi5g_state_t prev_st = rt->wifi.state;
+        (void)zvp_wifi5g_activate_if_armed(&rt->wifi);
+        if (rt->wifi.state != prev_st && rt->ui.built && out_need_ui_refresh) {
+            *out_need_ui_refresh = true;
+        }
+        return false;
+    }
     bool need_poll = !rt->wifi.backup_initialized ||
                      (rt->wifi.enabled &&
-                      (rt->wifi.state == ZVP_PATCH_WAIT_NETSVC ||
+                      (rt->wifi.armed_only ||
+                       rt->wifi.state == ZVP_PATCH_WAIT_NETSVC ||
                        !rt->wifi.net_patched || !rt->wifi.caution_patched));
     if (!need_poll) {
         return false;
     }
-    /* 等待 libNetService.so 懒加载时低频节流轮询（1.5s），避免高频 dl_iterate_phdr 耗电 */
+    /* 按需待命时每 2.0s 轻量探测 libNetService.so 是否加载；激活后等待补丁时每 1.5s 节流 */
+    uint64_t interval_ms = rt->wifi.armed_only ? 2000u : 1500u;
     if (rt->wifi.last_poll_ms != 0u && now_ms >= rt->wifi.last_poll_ms &&
-        (now_ms - rt->wifi.last_poll_ms) < 1500u) {
+        (now_ms - rt->wifi.last_poll_ms) < interval_ms) {
         return false;
     }
     rt->wifi.last_poll_ms = now_ms;
@@ -687,6 +704,86 @@ static const zvp_module_t k_mod_wifi = {
     .tick          = mod_wifi_tick,
 };
 #endif /* ZVP_FEAT_WIFI5G */
+
+#if ZVP_FEAT_FILE_SHARE
+extern bool zvp_ui_share_subpage_is_open(void);
+static int mod_share_init(zvp_runtime_t *rt, uint32_t c1_code)
+{
+    (void)c1_code;
+    zvp_share_platform_ops_t ops;
+    memset(&ops, 0, sizeof(ops));
+#if !defined(ZVP_HOST_TEST)
+    (void)zvp_bridge_init_share_ops(&ops);
+#endif
+    zvp_share_init(&rt->share, &ops);
+    (void)zvp_share_load_config(&rt->share);
+    return 0;
+}
+
+static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
+                           bool *out_need_ui_refresh, bool *out_need_overlay_sync)
+{
+    (void)out_need_overlay_sync;
+    bool sub_open = false;
+#if !defined(ZVP_HOST_TEST)
+    sub_open = zvp_ui_share_subpage_is_open();
+#endif
+    if (!rt->share.busy && !rt->share.http_running && !rt->share.ftp_uploading && !sub_open) {
+        return false;
+    }
+    static uint64_t s_last_share_ui_ms = 0u;
+    if (rt->ui.built && rt->input.menu_visible && now_ms - s_last_share_ui_ms >= 400u) {
+        s_last_share_ui_ms = now_ms;
+        if (out_need_ui_refresh) *out_need_ui_refresh = true;
+    }
+    return false;
+}
+
+static void mod_share_power_quiesce(zvp_runtime_t *rt)
+{
+    bool need_cleanup = (rt->share.state != ZVP_SHARE_OFF) ||
+                        rt->share.desired_enabled ||
+                        rt->share.busy;
+#if !defined(ZVP_HOST_TEST)
+    if (!need_cleanup) {
+        need_cleanup = zvp_share_plat_is_wifi_active();
+    }
+#endif
+    if (need_cleanup) {
+#if !defined(ZVP_HOST_TEST)
+        zvp_share_plat_quiesce();
+#endif
+        zvp_share_init(&rt->share, &rt->share.ops);
+        (void)zvp_share_load_config(&rt->share);
+    }
+}
+
+static int mod_share_reset_factory(zvp_runtime_t *rt)
+{
+#if !defined(ZVP_HOST_TEST)
+    /* 先回收异步 worker 线程、停服务并下电 Wi-Fi，再复位状态与删除 share.ini，避免与后台线程并发竞争 */
+    zvp_share_plat_shutdown();
+#endif
+    return zvp_share_full_reset(&rt->share);
+}
+
+static void mod_share_shutdown(zvp_runtime_t *rt)
+{
+    (void)rt;
+#if !defined(ZVP_HOST_TEST)
+    zvp_share_plat_shutdown();
+#endif
+}
+
+static const zvp_module_t k_mod_share = {
+    .name             = "file_share",
+    .init             = mod_share_init,
+    .tick             = mod_share_tick,
+    .on_power_quiesce = mod_share_power_quiesce,
+    .reset_factory    = mod_share_reset_factory,
+    .shutdown         = mod_share_shutdown,
+};
+#endif /* ZVP_FEAT_FILE_SHARE */
 
 static int mod_recovery_post_success(void *user_data)
 {
@@ -1218,6 +1315,9 @@ static const zvp_module_t *const k_modules[] = {
 #endif
 #if ZVP_FEAT_WIFI5G
     &k_mod_wifi,
+#endif
+#if ZVP_FEAT_FILE_SHARE
+    &k_mod_share,
 #endif
     &k_mod_recovery,
 #if ZVP_FEAT_SOUND
