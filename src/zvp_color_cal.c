@@ -355,6 +355,17 @@ static double sample_base_lut_linear(const uint16_t lut_pts[ZVP_CAL_LUT_POINTS],
     return clamp01(y0 + frac * (y1 - y0));
 }
 
+/* The monitor picture keeps the v1.0.7 mapping: LUT position u goes straight into the curve. With the
+ * +64 panel scale of #119 the restored black was lifted on the camera (ZV-E10 FW 2.02, HLG3, 20.12.2026);
+ * false color keeps that scale. S-Log3 decodes 64 + 876 x since #119, so u is converted back to c = 1023 u. */
+static double monitor_picture(uint8_t mode, double u)
+{
+    if (mode == ZVP_CAL_MON_SLOG3 || mode == ZVP_CAL_MON_SLOG3_CINE) {
+        u = (1023.0 * u - 64.0) / 876.0;
+    }
+    return eval_monitor_1d(mode, u);
+}
+
 /* The VPH matrix/LUT stage sees the 10-bit video code in an 11-bit domain, shifted by +64: LUT position
  * u = (code + 64) / 2047, so video black (64) sits at 128 (point 2) and video white (940) at 1004 (0.49).
  * Measured on a ZV-E10 (FW 2.02), 18.12.2026: the 15 % band edge fell between recorded codes 231 and 291,
@@ -365,11 +376,6 @@ static double sample_base_lut_linear(const uint16_t lut_pts[ZVP_CAL_LUT_POINTS],
 static double lut_pos_to_signal(double u)
 {
     return clamp01((u * 2047.0 - ZVP_PANEL_BLACK) / 876.0);
-}
-
-static double signal_to_lut_pos(double s)
-{
-    return (ZVP_PANEL_BLACK + 876.0 * clamp01(s)) / 2047.0;
 }
 
 static void get_monitor_gamut_matrix(uint8_t mode, double out_m[3][3])
@@ -483,8 +489,8 @@ void zvp_cal_build_payload_ex(const zvp_cal_hw_payload_t *factory_base,
         for (uint32_t hw_ch = 0u; hw_ch < 3u; hw_ch++) {
             for (uint32_t i = 0u; i < ZVP_CAL_LUT_POINTS; i++) {
                 double u = (double)i / (double)(ZVP_CAL_LUT_POINTS - 1u);
-                if (mon_active && i > 0u) { /* point 0 is below video black and stays factory */
-                    u = signal_to_lut_pos(eval_monitor_1d(monitor_lut, lut_pos_to_signal(u)));
+                if (mon_active) {
+                    u = monitor_picture(monitor_lut, u);
                 }
                 double x = sample_base_lut_linear(base.lut_ch[hw_ch], u);
                 double y = x;
@@ -878,7 +884,7 @@ void zvp_cal_build_payload_falsecolor(const zvp_cal_hw_payload_t *factory_base,
         }
         for (uint32_t ch = 0u; ch < 3u; ++ch) {
             /* 色带之外显示正常监看画面的灰度 / between the bands: the normal monitor picture in grey */
-            double rgb = col ? col[ch] : ((mon_active && i > 0u) ? signal_to_lut_pos(restored) : u);
+            double rgb = col ? col[ch] : (mon_active ? monitor_picture(monitor_lut, u) : u);
             double y = sample_base_lut_linear(base.lut_ch[k_hw_map[ch]], rgb);
             int32_t q = cal_round_i32(clamp01(y) * (double)ZVP_CAL_LUT_MAX_VAL);
             if (q < 0) q = 0;

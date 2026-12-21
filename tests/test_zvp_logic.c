@@ -5591,8 +5591,7 @@ static void test_color_cal_monitor_lut_slog(void)
         zvp_cal_params_zero(&zp);
         zvp_cal_build_payload_ex(&linear_base, &zp, false, m, &out);
         assert(out.lut_ch[0][0] == 0u);
-        /* LUT position = (10-bit code + 64) / 2047: video white sits at 1004, the points above are headroom */
-        assert(out.lut_ch[0][32] <= 1004u && out.lut_ch[0][32] > 780u && out.lut_ch[0][16] == out.lut_ch[0][32]);
+        assert(out.lut_ch[0][32] <= ZVP_CAL_LUT_MAX_VAL && out.lut_ch[0][32] > 1700u);
         for (uint32_t i = 1u; i < ZVP_CAL_LUT_POINTS; i++) {
             assert(out.lut_ch[0][i] >= out.lut_ch[0][i - 1u]);
             assert(out.lut_ch[0][i] == out.lut_ch[1][i] && out.lut_ch[0][i] == out.lut_ch[2][i]);
@@ -5605,10 +5604,10 @@ static void test_color_cal_monitor_lut_slog(void)
             assert(row_sum >= 506 && row_sum <= 518);
         }
         if (m == ZVP_CAL_MON_SLOG3_CINE || m == ZVP_CAL_MON_SLOG3) {
-            /* 索引 8 (code 448 约 18% 灰 420) 应落在 Rec.709 中灰区间 [0.35, 0.50] = 位置 [435, 566] */
-            assert(out.lut_ch[0][8] >= 435u && out.lut_ch[0][8] <= 566u);
-            /* 暗部 (i=3, code 128, S-Log3 黑位 95) 贴近视频黑 (位置 128)，不发灰 */
-            assert(out.lut_ch[0][3] <= 168u);
+            /* 索引 13 (x=0.40625 约 18% 灰) 应落在 Rec.709 中灰区间 [0.35, 0.50] = [716, 1024] */
+            assert(out.lut_ch[0][13] >= 716u && out.lut_ch[0][13] <= 1024u);
+            /* 暗部 (i=3) 黑位极低，不发灰 */
+            assert(out.lut_ch[0][3] <= 40u);
         }
     }
 
@@ -5626,8 +5625,8 @@ static void test_color_cal_monitor_lut_slog(void)
         zvp_cal_build_payload_ex(&linear_base, &zp0, false, ZVP_CAL_MON_CINE1, &out_c1);
         zvp_cal_build_payload_ex(&linear_base, &zp0, false, ZVP_CAL_MON_CINE4, &out_c4);
         /* Cine1 归一化提亮中灰、Cine4 压暗中灰 */
-        assert(out_c1.lut_ch[0][9] > 589u);
-        assert(out_c4.lut_ch[0][9] < 564u);
+        assert(out_c1.lut_ch[0][16] > 1050u);
+        assert(out_c4.lut_ch[0][16] < 1000u);
     }
 
     /* 2. 验证不开启屏幕校色时可单独激活 S-Log 仅监看还原、对比原色与持久化复原 */
@@ -5837,13 +5836,12 @@ static void test_color_cal_falsecolor(void)
         assert(fabs(rgb[0] - k_rec[n].r) < 0.05 && fabs(rgb[1] - k_rec[n].g) < 0.05 && fabs(rgb[2] - k_rec[n].b) < 0.05);
     }
     assert(out_rec.lut_ch[0][5] == out_rec.lut_ch[1][5] && out_rec.lut_ch[0][6] == out_rec.lut_ch[2][6]); /* wall 291, idx 5.55 */
-    /* Monitor curve on the same scale: HLG video black stays at the factory black point, video white
-     * (point 16 and the headroom above) reaches the curve's white, not half of it. */
+    /* The monitor picture keeps the v1.0.7 mapping (#119 lifted its black on the camera): HLG video
+     * black (point 2) stays near black, white reaches the top. */
     zvp_cal_hw_payload_t out_mon;
     zvp_cal_build_payload_ex(&linear_base, &zp, false, ZVP_CAL_MON_HLG, &out_mon);
-    assert(out_mon.lut_ch[1][2] == 128u);
-    assert(out_mon.lut_ch[1][16] == out_mon.lut_ch[1][32] && out_mon.lut_ch[1][16] > 780u && out_mon.lut_ch[1][16] <= 1004u);
-    assert(out_mon.lut_ch[1][9] > out_mon.lut_ch[1][5] && out_mon.lut_ch[1][15] > out_mon.lut_ch[1][9]);
+    assert(out_mon.lut_ch[1][2] < 64u);
+    assert(out_mon.lut_ch[1][32] > 1700u);
 
     /* 3. 集成：SD 配置加载、开关、持久化与还原 */
     init_mock_factory_slot0();
