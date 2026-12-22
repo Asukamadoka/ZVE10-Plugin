@@ -2792,7 +2792,22 @@ static void runtime_on_animate_at(uint64_t now)
 #else
     bool awbl_overlay_active = false;
 #endif
-    bool status_overlay_active = temp_overlay_active || awbl_overlay_active;
+#if ZVP_FEAT_LUT
+    bool lut_badge_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+                                    !g_rt.input.playback_active &&
+#if ZVP_FEAT_PALETTE
+                                    !g_rt.palette.enabled &&
+#endif
+#if ZVP_FEAT_ZOOM_LEVER
+                                    !g_rt.input.mode_dial_visible &&
+#endif
+                                    g_rt.lut.active_sel > 0u &&
+                                    g_rt.lut.active_sel < g_rt.lut.num_slots;
+#else
+    bool lut_badge_overlay_active = false;
+#endif
+    bool status_overlay_active = temp_overlay_active || awbl_overlay_active ||
+                                 lut_badge_overlay_active;
     bool any_display_active = overlay_active || status_overlay_active || pose_overlay_active;
 #if ZVP_FEAT_ASPECT
     bool aspect_active = zvp_aspect_should_display(&g_rt.aspect, g_rt.input.menu_visible);

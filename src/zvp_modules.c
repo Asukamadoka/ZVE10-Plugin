@@ -943,13 +943,31 @@ static bool mod_lut_tick(zvp_runtime_t *rt, uint64_t now_ms,
 #endif
     process_lut_resume_and_watchdog(rt, now_ms);
 
+    /* 滤镜槽位/画布就绪/回放状态变化时同步刷新左下角滤镜名浮窗 */
+    static uint32_t s_prev_badge_sel = 0xFFFFFFFFu;
+    static bool s_prev_badge_canvas = false;
+    uint32_t cur_sel = rt->lut.active_sel;
+    bool cur_canvas = rt->bridge.canvas_ready;
+    if (s_prev_badge_sel != cur_sel || (cur_canvas && !s_prev_badge_canvas && cur_sel > 0u)) {
+        s_prev_badge_sel = cur_sel;
+        if (out_need_overlay_sync) {
+            *out_need_overlay_sync = true;
+        }
+    }
+    s_prev_badge_canvas = cur_canvas;
+
     static bool s_prev_pb_active = false;
     bool cur_pb = rt->input.playback_active;
-    if (s_prev_pb_active && !cur_pb) {
-        /* 退出回放/检视回到取景时，精准补刷 3 帧 3D LUT DMA（不受自动检视时长限制） */
-        __atomic_store_n(&rt->lut_rearm_pending, true, __ATOMIC_RELEASE);
+    if (s_prev_pb_active != cur_pb) {
+        if (out_need_overlay_sync) {
+            *out_need_overlay_sync = true;
+        }
+        if (s_prev_pb_active && !cur_pb) {
+            /* 退出回放/检视回到取景时，精准补刷 3 帧 3D LUT DMA（不受自动检视时长限制） */
+            __atomic_store_n(&rt->lut_rearm_pending, true, __ATOMIC_RELEASE);
+        }
+        s_prev_pb_active = cur_pb;
     }
-    s_prev_pb_active = cur_pb;
 
     if (__atomic_exchange_n(&rt->lut_rearm_pending, false, __ATOMIC_ACQ_REL) &&
         !zvp_runtime_is_power_quiescing() && !cur_pb) {
