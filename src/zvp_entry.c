@@ -3332,7 +3332,7 @@ bool zvp_runtime_on_exposure_osal_msg(uint32_t msg_id,
     if (!zvp_shutter_parse_osal_exposure_pkt(pkt, pkt_len, &exp_pkt)) {
         return false;
     }
-#if ZVP_FEAT_FOCUS_BRACKET
+#if ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_FILM_BRACKET
     __atomic_add_fetch(&g_rt.fb_exp_seq, 1u, __ATOMIC_RELEASE);
 #endif
     if (!g_rt.plugin_active || !g_rt.shutter_sound_enabled ||
@@ -3345,7 +3345,7 @@ bool zvp_runtime_on_exposure_osal_msg(uint32_t msg_id,
         return zvp_sound_play_prepared(&g_rt.sound, now);
     }
     return false;
-#elif ZVP_FEAT_FOCUS_BRACKET
+#elif ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_FILM_BRACKET
     if (!pkt || pkt_len < 28u || pkt[0] != 4u) {
         return false;
     }
@@ -3920,7 +3920,7 @@ void _ZN2ux6wgtsys12WidgetSystem16postMouseReleaseEhhNS_4core8MsecTimeE(void *se
 
 uint32_t zvp_runtime_get_exposure_seq(void)
 {
-#if ZVP_FEAT_FOCUS_BRACKET
+#if ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_FILM_BRACKET
     return __atomic_load_n(&g_rt.fb_exp_seq, __ATOMIC_ACQUIRE);
 #else
     return 0u;
