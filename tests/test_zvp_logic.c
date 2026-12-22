@@ -3,6 +3,11 @@
 #include "zvp_abi.h"
 #if ZVP_FEAT_SOUND
 #include "zvp_sound.h"
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 #endif
 #if ZVP_FEAT_ASPECT
 #include "zvp_aspect.h"
@@ -872,6 +877,67 @@ static void test_sound_wav_and_f0_conversion(void)
 
     remove("zvp_test_sample.bin");
     remove("zvp_test_shutter.bin");
+
+    /* 8. 回归测试：DMM 单块安全上限与超长 WAV 平滑截断（防 Sony AvbbcFileReader::Read 死循环） */
+    assert(zvp_sound_safe_f0_limit_for_block(0u) == 51168u);
+    assert(zvp_sound_safe_f0_limit_for_block(51200u) == 51168u);
+    assert(zvp_sound_safe_f0_limit_for_block(29440u) == 29408u);
+    assert(zvp_sound_max_f0_bytes() == 51168u);
+    {
+        const char *tmp_dir = "zvp_test_snd_limit_dir";
+        const char *tmp_wav = "zvp_test_snd_limit_dir/long_30s.wav";
+#ifdef _WIN32
+        _mkdir(tmp_dir);
+#else
+        mkdir(tmp_dir, 0755);
+#endif
+        const uint32_t l_frames = 72000u; /* 3.0s @ 24kHz mono 16-bit (F0 ~74,336 B > 51,200 B) */
+        const uint32_t l_data = l_frames * 2u;
+        const uint32_t l_total = 44u + l_data;
+        uint8_t *lbuf = (uint8_t *)calloc(1u, l_total);
+        assert(lbuf != NULL);
+        memcpy(lbuf, "RIFF", 4);
+        put_le32(lbuf + 4, l_total - 8u);
+        memcpy(lbuf + 8, "WAVE", 4);
+        memcpy(lbuf + 12, "fmt ", 4);
+        put_le32(lbuf + 16, 16u);
+        put_le16(lbuf + 20, 1u);
+        put_le16(lbuf + 22, 1u);
+        put_le32(lbuf + 24, 24000u);
+        put_le32(lbuf + 28, 24000u * 2u);
+        put_le16(lbuf + 32, 2u);
+        put_le16(lbuf + 34, 16u);
+        memcpy(lbuf + 36, "data", 4);
+        put_le32(lbuf + 40, l_data);
+        for (uint32_t i = 0u; i < l_frames; i++) {
+            int16_t s = (int16_t)((i % 48u < 24u) ? 10000 : -10000);
+            put_le16(lbuf + 44u + i * 2u, (uint16_t)s);
+        }
+        FILE *lfp = fopen(tmp_wav, "wb");
+        assert(lfp != NULL);
+        assert(fwrite(lbuf, 1u, l_total, lfp) == l_total);
+        fclose(lfp);
+        free(lbuf);
+
+        zvp_sound_mgr_t lmgr;
+        memset(&lmgr, 0, sizeof(lmgr));
+        snprintf(lmgr.override_dir, sizeof(lmgr.override_dir), "%s", tmp_dir);
+        snprintf(lmgr.active_bin_path, sizeof(lmgr.active_bin_path), "zvp_test_shutter_trim.bin");
+        zvp_sound_scan(&lmgr);
+        assert(lmgr.count == 3u);
+        assert(zvp_sound_select(&lmgr, 0u));
+        assert(lmgr.prepared);
+        assert(lmgr.last_f0_bytes == 51168u);
+        assert(lmgr.last_f0_bytes < ZVP_SOUND_APP_BLOCK_DEFAULT_BYTES);
+
+        remove("zvp_test_shutter_trim.bin");
+        remove(tmp_wav);
+#ifdef _WIN32
+        _rmdir(tmp_dir);
+#else
+        rmdir(tmp_dir);
+#endif
+    }
 }
 #endif /* ZVP_FEAT_SOUND */
 
