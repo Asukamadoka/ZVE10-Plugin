@@ -421,7 +421,7 @@ int _ZN11ObjAvbbcCmn10OsalSndMsgEjPKhj(void *self, unsigned int msg_id,
     return rc;
 }
 
-#if !defined(ZVP_HOST_TEST) && !defined(_WIN32)
+#if !defined(ZVP_HOST_TEST) && !defined(_WIN32) && ZVP_FEAT_SOUND
 typedef void *(*zvp_fn_phycmem_ctor_t)(void *self, unsigned int phys_addr,
                                        unsigned int size, unsigned int cache_mode,
                                        unsigned int id);
