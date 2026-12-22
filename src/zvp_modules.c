@@ -943,6 +943,19 @@ static bool mod_lut_tick(zvp_runtime_t *rt, uint64_t now_ms,
 #endif
     process_lut_resume_and_watchdog(rt, now_ms);
 
+    static bool s_prev_pb_active = false;
+    bool cur_pb = rt->input.playback_active;
+    if (s_prev_pb_active && !cur_pb) {
+        /* 退出回放/检视回到取景时，精准补刷 3 帧 3D LUT DMA（不受自动检视时长限制） */
+        __atomic_store_n(&rt->lut_rearm_pending, true, __ATOMIC_RELEASE);
+    }
+    s_prev_pb_active = cur_pb;
+
+    if (__atomic_exchange_n(&rt->lut_rearm_pending, false, __ATOMIC_ACQ_REL) &&
+        !zvp_runtime_is_power_quiescing() && !cur_pb) {
+        (void)zvp_lut_rearm_live_lut3d(&rt->lut);
+    }
+
 #if ZVP_FEAT_ZOOM_LEVER
     /* 虚拟模式拨盘转动/吸附动画期间推迟落盘，避免闪存写入拉低拨轮帧率 */
     const zvp_mode_dial_t *dial = &rt->mode_dial.dial;
@@ -995,9 +1008,9 @@ static bool mod_lut_needs_fast_tick(const zvp_runtime_t *rt, uint64_t now_ms)
 {
     (void)now_ms;
 #if ZVP_FEAT_PALETTE
-    return rt->lut.cfg_dirty || rt->pal_prefs_dirty_ms != 0u;
+    return rt->lut.cfg_dirty || rt->lut_rearm_pending || rt->pal_prefs_dirty_ms != 0u;
 #else
-    return rt->lut.cfg_dirty;
+    return rt->lut.cfg_dirty || rt->lut_rearm_pending;
 #endif
 }
 
@@ -1020,6 +1033,7 @@ static int mod_lut_reset_factory(zvp_runtime_t *rt)
 {
     rt->lut_cfg_dirty_ms = 0u;
     rt->lut_resume_pending = false;
+    rt->lut_rearm_pending = false;
     rt->lut_resume_retry_left = 0u;
     rt->last_lut_probe_ms = 0u;
     rt->last_lut_restore_ms = 0u;

@@ -506,6 +506,7 @@ typedef struct zvp_runtime {
     uint32_t lut_last_nonzero_sel;
     uint64_t lut_cfg_dirty_ms;
     bool     lut_resume_pending;
+    volatile bool lut_rearm_pending;
     uint8_t  lut_resume_retry_left;
     uint64_t last_lut_probe_ms;
     uint64_t last_lut_restore_ms;

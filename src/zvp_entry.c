@@ -4587,18 +4587,29 @@ static void observe_vdf_yuv_rect(void *vdf_self, const void *prm_buf, const char
     }
 
     /* 主 LCD LiveView 通道为 41 (0x29)；仅在收到合理屏幕矩形时更新观测缓存 */
-    if (ch == 41u &&
-        dst_w >= 160 && dst_h >= 120 &&
-        dst_x >= 0 && dst_y >= 0 &&
-        (int32_t)dst_x + (int32_t)dst_w <= ZVP_SCREEN_WIDTH &&
-        (int32_t)dst_y + (int32_t)dst_h <= ZVP_SCREEN_HEIGHT) {
-        g_rt.pending_vdf_x = dst_x;
-        g_rt.pending_vdf_y = dst_y;
-        g_rt.pending_vdf_w = dst_w;
-        g_rt.pending_vdf_h = dst_h;
-        g_rt.pending_vdf_valid = true;
-        __sync_synchronize();
-        g_rt.aspect_hw_dirty = true;
+    if (ch == 41u) {
+        static bool s_vdf_yuv_hidden = false;
+        if (dst_w == 0 && dst_h == 0) {
+            s_vdf_yuv_hidden = true;
+        } else if (dst_w >= 160 && dst_h >= 120 &&
+                   dst_x >= 0 && dst_y >= 0 &&
+                   (int32_t)dst_x + (int32_t)dst_w <= ZVP_SCREEN_WIDTH &&
+                   (int32_t)dst_y + (int32_t)dst_h <= ZVP_SCREEN_HEIGHT) {
+            if (s_vdf_yuv_hidden) {
+                s_vdf_yuv_hidden = false;
+#if ZVP_FEAT_LUT
+                /* 从自动检视/回放 (0,0,0,0) 恢复取景 YUV 时，精准重武装 3D LUT DMA */
+                __atomic_store_n(&g_rt.lut_rearm_pending, true, __ATOMIC_RELEASE);
+#endif
+            }
+            g_rt.pending_vdf_x = dst_x;
+            g_rt.pending_vdf_y = dst_y;
+            g_rt.pending_vdf_w = dst_w;
+            g_rt.pending_vdf_h = dst_h;
+            g_rt.pending_vdf_valid = true;
+            __sync_synchronize();
+            g_rt.aspect_hw_dirty = true;
+        }
     }
 }
 

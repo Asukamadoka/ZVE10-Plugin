@@ -323,6 +323,8 @@ int  zvp_lut_boot_activate(zvp_lut_ctx_t *ctx);
 int  zvp_lut_ensure_kernel_ready(zvp_lut_ctx_t *ctx);
 /* 快速抽检 VTable / Code / SHM 是否与当前激活预期一致（正常稳态仅少量物理读，零写入） */
 int  zvp_lut_probe_kernel_intact(zvp_lut_ctx_t *ctx, bool *out_intact);
+/* 轻量重武装 LiveView 3D LUT 刷新计数与 uc_SRAM 掩码（不重建 SHM、不变更 generation、不闪屏） */
+int  zvp_lut_rearm_live_lut3d(zvp_lut_ctx_t *ctx);
 /* 仅触发一次原生取景预览参数刷新（用于唤醒后 viewUnified2 延迟就绪时有界重试） */
 int  zvp_lut_refresh_preview_only(zvp_lut_ctx_t *ctx);
 int  zvp_lut_select_slot(zvp_lut_ctx_t *ctx, uint32_t sel, bool persist_cfg, bool refresh_ui_preview);
