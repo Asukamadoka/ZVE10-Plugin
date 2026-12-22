@@ -45,6 +45,7 @@ static void process_lut_resume_and_watchdog(zvp_runtime_t *rt, uint64_t now)
         return;
     }
 
+    static uint64_t s_next_preview_retry_ms = 0u;
     bool need_restore = rt->lut_resume_pending;
     if (!need_restore &&
         (rt->last_lut_probe_ms == 0u || now < rt->last_lut_probe_ms ||
@@ -63,6 +64,9 @@ static void process_lut_resume_and_watchdog(zvp_runtime_t *rt, uint64_t now)
         }
         rt->last_lut_restore_ms = now;
         bool was_resume_ev = rt->lut_resume_pending;
+        if (was_resume_ev) {
+            zvp_logf("[wake] lut restore begin hold=%d", rt->lut.preview_hold ? 1 : 0);
+        }
 
         int rc = 0;
 #if ZVP_FEAT_PALETTE
@@ -82,12 +86,21 @@ static void process_lut_resume_and_watchdog(zvp_runtime_t *rt, uint64_t now)
 #endif
 
         bool kernel_ok = rt->lut.hook_installed && (rt->lut.last_apply_rc == 0);
+        if (was_resume_ev) {
+            zvp_logf("[wake] lut restore end rc=%d kernel_ok=%d preview=%d",
+                     rc, kernel_ok ? 1 : 0, rt->lut.last_preview.rc);
+        }
         if (kernel_ok) {
             rt->lut_resume_pending = false;
             if (rt->lut.last_preview.rc == 0) {
                 rt->lut_resume_retry_left = 0u;
-            } else if (rt->lut_resume_retry_left == 0u) {
-                rt->lut_resume_retry_left = 8u;
+                s_next_preview_retry_ms = 0u;
+            } else {
+                /* 唤醒后 viewUnified2.so 重建可能尚未就绪：静默窗口内仅挂起，窗口结束后再低频退避重试 */
+                if (rt->lut_resume_retry_left == 0u) {
+                    rt->lut_resume_retry_left = 6u;
+                }
+                s_next_preview_retry_ms = rt->lut.preview_hold ? 0u : (now + 1500u);
             }
             zvp_logf("[lut] %s自愈恢复 slot=%u (%s) pal=%d hook=%d preview=%d",
                      was_resume_ev ? "唤醒" : "巡检",
@@ -118,14 +131,25 @@ static void process_lut_resume_and_watchdog(zvp_runtime_t *rt, uint64_t now)
         return;
     }
 
-    if (rt->lut_resume_retry_left > 0u &&
-        (rt->last_lut_restore_ms == 0u || now < rt->last_lut_restore_ms ||
-         (now - rt->last_lut_restore_ms) >= 400u)) {
+    /* 静默窗口内不消耗重试次数；窗口结束后以 1500ms 间隔低频重试，失败耗尽即放弃（保持 SHM 滤镜生效） */
+    if (rt->lut_resume_retry_left > 0u && !rt->lut.preview_hold &&
+        (s_next_preview_retry_ms == 0u || now >= s_next_preview_retry_ms)) {
         rt->last_lut_restore_ms = now;
-        if (zvp_lut_refresh_preview_only(&rt->lut) == 0) {
+        bool in_wake = (rt->wake_quiet_until_ms != 0u &&
+                        now < rt->wake_quiet_until_ms + 12000u);
+        if (in_wake) {
+            zvp_logf("[wake] preview retry begin left=%u", (unsigned)rt->lut_resume_retry_left);
+        }
+        int prc = zvp_lut_refresh_preview_only(&rt->lut);
+        if (in_wake) {
+            zvp_logf("[wake] preview retry end rc=%d", prc);
+        }
+        if (prc == 0) {
             rt->lut_resume_retry_left = 0u;
+            s_next_preview_retry_ms = 0u;
         } else {
             rt->lut_resume_retry_left--;
+            s_next_preview_retry_ms = (rt->lut_resume_retry_left > 0u) ? (now + 1500u) : 0u;
         }
     }
 }
@@ -933,7 +957,8 @@ static bool mod_lut_tick(zvp_runtime_t *rt, uint64_t now_ms,
                          bool *out_need_ui_refresh, bool *out_need_overlay_sync)
 {
     (void)out_need_ui_refresh;
-    (void)out_need_overlay_sync;
+    /* 唤醒静默窗口：窗口内暂缓 viewUnified2 原生预览调用（胶片包围早退前设置，避免残留） */
+    rt->lut.preview_hold = (now_ms < rt->wake_quiet_until_ms);
 #if ZVP_FEAT_FILM_BRACKET
     /* 胶片包围临时切槽期间：SHM 与硬件参数由包围状态机接管，
      * 跳过看门狗自愈与调色盘同步，防止用 active_sel 的包覆盖当前临时槽位 */
@@ -1042,7 +1067,7 @@ static void mod_lut_resume(zvp_runtime_t *rt, const char *reason)
 #endif
     if (rt->lut.active_sel > 0u || pal_active) {
         rt->lut_resume_pending = true;
-        rt->lut_resume_retry_left = 8u;
+        rt->lut_resume_retry_left = 6u;
         rt->last_lut_probe_ms = 0u;
     }
 }
@@ -1053,6 +1078,7 @@ static int mod_lut_reset_factory(zvp_runtime_t *rt)
     rt->lut_resume_pending = false;
     rt->lut_rearm_pending = false;
     rt->lut_resume_retry_left = 0u;
+    rt->lut.preview_hold = false;
     rt->last_lut_probe_ms = 0u;
     rt->last_lut_restore_ms = 0u;
 #if ZVP_FEAT_PALETTE

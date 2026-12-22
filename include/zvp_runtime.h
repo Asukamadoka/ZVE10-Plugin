@@ -548,6 +548,8 @@ typedef struct zvp_runtime {
     volatile bool     power_off_seen;
     volatile uint32_t power_resume_seq;
     volatile uint64_t power_resume_ms;
+    /* 休眠/息屏唤醒静默窗口截止时刻：窗口内暂缓 viewUnified2 预览与快门音热重构等原生调用 (Issue #152) */
+    uint64_t wake_quiet_until_ms;
     uint32_t handled_power_resume_seq;
     uint32_t handled_audio_resume_seq;
     bool     sound_resume_armed;

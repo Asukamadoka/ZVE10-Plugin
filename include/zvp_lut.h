@@ -257,6 +257,8 @@ typedef struct zvp_lut_ctx {
     uint32_t num_slots; /* 1..65 (0=关闭 LUT, 1..count=自定义滤镜) */
     uint32_t active_sel;
     int8_t   native_sharpness;
+    /* 唤醒静默窗口内暂缓 viewUnified2 原生预览调用（get_stock/submit），仅写 SHM 不碰原厂视图管线 */
+    bool     preview_hold;
 
     char                 look_ids[ZVP_LUT_NUM_SLOTS][ZVP_LUT_ID_BYTES];
     char                 look_names[ZVP_LUT_NUM_SLOTS][ZVP_LUT_NAME_BYTES];

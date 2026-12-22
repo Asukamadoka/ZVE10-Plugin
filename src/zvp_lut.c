@@ -1805,6 +1805,12 @@ static void refresh_preview_if_needed(zvp_lut_ctx_t *ctx, uint32_t sel)
     }
     zvp_lut_preview_info_t info;
     memset(&info, 0, sizeof(info));
+    if (ctx->preview_hold) {
+        /* 唤醒静默期：原厂视图管线可能尚未重建完成，暂缓原生调用，由上层在窗口结束后补刷 */
+        info.rc = -EAGAIN;
+        ctx->last_preview = info;
+        return;
+    }
     int rc = ctx->ops.refresh_preview(ctx->sharpness[sel], &ctx->native_sharpness, &info);
     if (info.rc == 0 && rc != 0) {
         info.rc = rc;

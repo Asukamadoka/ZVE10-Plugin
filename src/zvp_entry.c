@@ -2291,15 +2291,32 @@ static void format_resume_reasons(uint32_t mask, char *buf, size_t cap)
 }
 #endif
 
+/* 唤醒静默窗口：原厂 viewUnified2 / 音频子系统在唤醒后需要时间重建，
+ * 窗口内只做纯内存/SHM 恢复，暂缓 preview get_stock/submit 与快门音 ADF 热重构 (Issue #152) */
+#define ZVP_WAKE_QUIET_MS        3000u
+#define ZVP_WAKE_SOUND_EXTRA_MS  1500u
+
 static void trigger_visual_resume(const char *reason)
 {
+    uint64_t now = zvp_monotonic_ms();
+    uint64_t until = now + ZVP_WAKE_QUIET_MS;
+    if (until > g_rt.wake_quiet_until_ms) {
+        g_rt.wake_quiet_until_ms = until;
+    }
+#if ZVP_FEAT_LUT
+    g_rt.lut.preview_hold = true;
+#endif
+    zvp_logf("[wake] resume(%s) quiet_until=+%ums", reason ? reason : "?",
+             (unsigned)ZVP_WAKE_QUIET_MS);
     size_t mod_cnt = 0u;
     const zvp_module_t *const *mods = zvp_modules_get(&mod_cnt);
     for (size_t i = 0u; i < mod_cnt; ++i) {
         if (mods[i]->on_resume) {
+            zvp_logf("[wake] on_resume %s", mods[i]->name ? mods[i]->name : "?");
             mods[i]->on_resume(&g_rt, reason);
         }
     }
+    zvp_logf("[wake] on_resume done");
 }
 
 static void process_sound_resume_if_needed(uint64_t now)
@@ -2384,7 +2401,9 @@ static void process_sound_resume_if_needed(uint64_t now)
     /* 仅在启动门禁通过且 UI 通道就绪后执行，且非 bin_missing 场景强制 >=5000ms 去抖 */
     if (g_rt.sound_resume_armed &&
         g_rt.boot_evaluated && g_rt.bridge.canvas_ready &&
-        now >= g_rt.sound_resume_due_ms) {
+        now >= g_rt.sound_resume_due_ms &&
+        (g_rt.wake_quiet_until_ms == 0u ||
+         now >= g_rt.wake_quiet_until_ms + ZVP_WAKE_SOUND_EXTRA_MS)) {
         if (!g_rt.sound_resume_urgent &&
             g_rt.last_sound_resume_exec_ms != 0u &&
             (now - g_rt.last_sound_resume_exec_ms) < 5000u) {
@@ -2400,7 +2419,9 @@ static void process_sound_resume_if_needed(uint64_t now)
             char rbuf[64];
             format_resume_reasons(rmask, rbuf, sizeof(rbuf));
             g_rt.last_sound_resume_exec_ms = now;
+            zvp_logf("[wake] sound rebuild begin (%s)", rbuf);
             zvp_sound_invalidate_for_resume(&g_rt.sound, g_rt.shutter_sound_enabled, rbuf);
+            zvp_logf("[wake] sound rebuild end prepared=%d", g_rt.sound.prepared ? 1 : 0);
             g_rt.handled_audio_resume_seq = zvp_sound_hook_get_resume_seq();
             (void)zvp_sound_hook_take_resume_reasons();
         }
