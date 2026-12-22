@@ -724,6 +724,11 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
                            bool *out_need_ui_refresh, bool *out_need_overlay_sync)
 {
     (void)out_need_overlay_sync;
+#if !defined(ZVP_HOST_TEST)
+    if (rt->share.state == ZVP_SHARE_OFF && !rt->share.desired_enabled && !rt->share.busy) {
+        zvp_share_plat_on_resume();
+    }
+#endif
     bool sub_open = false;
 #if !defined(ZVP_HOST_TEST)
     sub_open = zvp_ui_share_subpage_is_open();
@@ -737,6 +742,15 @@ static bool mod_share_tick(zvp_runtime_t *rt, uint64_t now_ms,
         if (out_need_ui_refresh) *out_need_ui_refresh = true;
     }
     return false;
+}
+
+static void mod_share_on_resume(zvp_runtime_t *rt, const char *reason)
+{
+    (void)rt;
+    (void)reason;
+#if !defined(ZVP_HOST_TEST)
+    zvp_share_plat_on_resume();
+#endif
 }
 
 static void mod_share_power_quiesce(zvp_runtime_t *rt)
@@ -753,8 +767,8 @@ static void mod_share_power_quiesce(zvp_runtime_t *rt)
 #if !defined(ZVP_HOST_TEST)
         zvp_share_plat_quiesce();
 #endif
-        zvp_share_init(&rt->share, &rt->share.ops);
-        (void)zvp_share_load_config(&rt->share);
+        /* 仅重置运行态，保留 cfg 与 ops，避免休眠临界路径发生 memset 或重读闪存 share.ini */
+        zvp_share_mark_quiesced(&rt->share);
     }
 }
 
@@ -779,6 +793,7 @@ static const zvp_module_t k_mod_share = {
     .name             = "file_share",
     .init             = mod_share_init,
     .tick             = mod_share_tick,
+    .on_resume        = mod_share_on_resume,
     .on_power_quiesce = mod_share_power_quiesce,
     .reset_factory    = mod_share_reset_factory,
     .shutdown         = mod_share_shutdown,

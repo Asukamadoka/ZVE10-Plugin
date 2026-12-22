@@ -4666,3 +4666,113 @@ int _ZN17OBJAVBBCBASECLASS5VdfCh14getPanelAspectERN3VDF34VDF_PRM_DISP_GET_PANEL_
     }
     return rc;
 }
+
+/* ============================================================================
+ * 系统级休眠/挂起拦截（覆盖物理关机、自动节电休眠、低电量与过热保护）
+ * 在进入内核休眠前同步关闭无线文件共享并彻底卸载 bcmdhd / 断电 BCM4339，
+ * 防止休眠后 SDIO/Wi-Fi 驱动卡死导致半按快门无法唤醒与看门狗冷重启。
+ * ========================================================================== */
+static void quiesce_share_on_suspend(const char *hook_name)
+{
+#if ZVP_FEAT_FILE_SHARE && !defined(ZVP_HOST_TEST)
+    if (!__atomic_load_n(&s_is_im_process, __ATOMIC_ACQUIRE) ||
+        should_bypass_all() || !g_rt.plugin_active) {
+        return;
+    }
+    bool need = (g_rt.share.state != ZVP_SHARE_OFF) ||
+                g_rt.share.desired_enabled ||
+                g_rt.share.busy ||
+                zvp_share_plat_is_wifi_active();
+    if (!need) {
+        return;
+    }
+    zvp_logf("[share] suspend hook (%s): quiescing active Wi-Fi before suspend",
+             hook_name ? hook_name : "?");
+    zvp_share_plat_quiesce();
+    zvp_share_mark_quiesced(&g_rt.share);
+#else
+    (void)hook_name;
+#endif
+}
+
+typedef void (*fn_ubb_suspend_set_proc_t)(void *self, bool processing);
+typedef int  (*fn_mpr_if_suspend_t)(void *self, bool param);
+
+static volatile bool s_saw_suspend_for_resume = false;
+
+static void notify_power_suspend_state(bool entering)
+{
+#if !defined(ZVP_HOST_TEST)
+    if (!__atomic_load_n(&s_is_im_process, __ATOMIC_ACQUIRE) ||
+        should_bypass_all() || !g_rt.plugin_active) {
+        return;
+    }
+    if (entering) {
+        __atomic_store_n(&s_saw_suspend_for_resume, true, __ATOMIC_RELEASE);
+    } else if (__atomic_exchange_n(&s_saw_suspend_for_resume, false, __ATOMIC_ACQ_REL)) {
+        /* 休眠唤醒必定通知色彩引擎等模块重刷硬件 SRAM（避免浅休眠 DRAM 未清零时漏刷 3D LUT） */
+        __atomic_add_fetch(&g_rt.power_resume_seq, 1u, __ATOMIC_ACQ_REL);
+    }
+#else
+    (void)entering;
+#endif
+}
+
+void _ZN5AVBIZ8UNIVERSE10UBbSuspend13SetProcessingEb(void *self, bool processing)
+{
+    static fn_ubb_suspend_set_proc_t real_fn = NULL;
+    fn_ubb_suspend_set_proc_t fn = __atomic_load_n(&real_fn, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (fn_ubb_suspend_set_proc_t)dlsym(RTLD_NEXT, "_ZN5AVBIZ8UNIVERSE10UBbSuspend13SetProcessingEb");
+        if (fn) {
+            __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
+        }
+    }
+    if (processing) {
+        notify_power_suspend_state(true);
+        quiesce_share_on_suspend("UBbSuspend");
+    }
+    if (fn) {
+        fn(self, processing);
+    }
+    if (!processing) {
+        notify_power_suspend_state(false);
+    }
+}
+
+void _ZN5AVBIZ8UNIVERSE13UBbSuspendSsb13SetProcessingEb(void *self, bool processing)
+{
+    static fn_ubb_suspend_set_proc_t real_fn = NULL;
+    fn_ubb_suspend_set_proc_t fn = __atomic_load_n(&real_fn, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (fn_ubb_suspend_set_proc_t)dlsym(RTLD_NEXT, "_ZN5AVBIZ8UNIVERSE13UBbSuspendSsb13SetProcessingEb");
+        if (fn) {
+            __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
+        }
+    }
+    if (processing) {
+        notify_power_suspend_state(true);
+        quiesce_share_on_suspend("UBbSuspendSsb");
+    }
+    if (fn) {
+        fn(self, processing);
+    }
+    if (!processing) {
+        notify_power_suspend_state(false);
+    }
+}
+
+int _ZN5MprIf7SuspendEb(void *self, bool param)
+{
+    static fn_mpr_if_suspend_t real_fn = NULL;
+    fn_mpr_if_suspend_t fn = __atomic_load_n(&real_fn, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (fn_mpr_if_suspend_t)dlsym(RTLD_NEXT, "_ZN5MprIf7SuspendEb");
+        if (fn) {
+            __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
+        }
+    }
+    notify_power_suspend_state(true);
+    quiesce_share_on_suspend("MprIf::Suspend");
+    return fn ? fn(self, param) : 0;
+}

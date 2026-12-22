@@ -70,6 +70,9 @@
     osal_reg_msg_queue_cb;
     osal_unreg_msg_queue_cb;
     _ZN3MWF6ObjPin4SendEjPNS_6ObjMsgE;
+    _ZN5AVBIZ8UNIVERSE10UBbSuspend13SetProcessingEb;
+    _ZN5AVBIZ8UNIVERSE13UBbSuspendSsb13SetProcessingEb;
+    _ZN5MprIf7SuspendEb;
   local:
     *;
 };
