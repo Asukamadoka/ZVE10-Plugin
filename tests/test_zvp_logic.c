@@ -7,6 +7,7 @@
 #include <direct.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 #endif
 #if ZVP_FEAT_ASPECT
@@ -10857,10 +10858,12 @@ static void test_pose_v2_gravity_rocker_and_fade(void)
     assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W_AUX, false, 152u) == ZVP_ACT_CONSUME_SYS);
     assert(st.awb_lock_toggle_seq == 0u);
 
+#if ZVP_FEAT_ZOOM_LEVER && ZVP_FEAT_REC_LOCK
     /* 线稿关闭后的下一次按下：毫秒归还原 W/T 自定义功能 */
     assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 200u) == ZVP_ACT_CONSUME_SYS);
     assert(st.awb_lock_toggle_seq == 1u);
     assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 230u) == ZVP_ACT_CONSUME_SYS);
+#endif
 
     /* 线稿开启 + 纯净态：转拨轮与按 ISO 触发淡出信号且透传，S1 触发立即恢复且透传 */
     zvp_input_set_pose_runtime_flags(&st, true, true, true);
@@ -11694,6 +11697,7 @@ static void test_rec_lock_state_machine_and_zoom_lever(void)
     assert(!zvp_rec_lock_is_awb_locked(&reloaded));
     assert(!s_rl_mock.cfg_exists && s_rl_mock.cfg_removes >= 1);
 
+#if ZVP_FEAT_ZOOM_LEVER
     /* 8. 变焦拨杆 ZVP_ZOOM_FUNC_AWB_LOCK：不占虚拟槽，按下递增原子计数并吞掉按键 */
     assert(zvp_zoom_func_selectable(ZVP_ZOOM_FUNC_AWB_LOCK));
     zvp_zoom_slot_plan_t plan;
@@ -11710,6 +11714,7 @@ static void test_rec_lock_state_machine_and_zoom_lever(void)
     uint32_t act_r = zvp_input_process_key(&ist, ZVP_KEY_ZOOM_W, false, 14050u);
     assert(act_r == ZVP_ACT_CONSUME_SYS);
     assert(ist.awb_lock_toggle_seq == 1u);
+#endif
 
     printf("  [OK] test_rec_lock_state_machine_and_zoom_lever\n");
 }
